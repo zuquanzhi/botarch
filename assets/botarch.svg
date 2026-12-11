@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-labelledby="title">
+  <title id="title">BotArch</title>
+  <defs>
+    <mask id="clearance">
+      <rect width="128" height="128" fill="white"/>
+      <circle cx="86" cy="61" r="9.8" fill="black"/>
+    </mask>
+  </defs>
+  <path d="M30.5 99V63.5a33.5 35 0 0 1 67 0V99" fill="none" stroke="#162C48" stroke-width="10" stroke-linecap="round" mask="url(#clearance)"/>
+  <path d="M52 99V77.5C52 64 69 50 86 61" fill="none" stroke="#226DD9" stroke-width="9" stroke-linecap="round"/>
+  <circle cx="86" cy="61" r="6.2" fill="#226DD9"/>
+</svg>
