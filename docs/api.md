@@ -2,6 +2,8 @@
 
 [BotArch](../README.md)
 
+For authenticated operation and subprocess execution, see [Local workers](runner.md). The instructions below use the trusted development mode.
+
 ## Run locally
 Requires Go 1.22+, PostgreSQL 16, and Python 3.11+ for the demo. From this directory,
 start a disposable database with Docker (the example credentials are local development fixtures).
@@ -40,4 +42,4 @@ BOTARCH_TEST_DATABASE_URL="$DATABASE_URL" go test -v ./...
 go vet ./...
 ```
 Integration tests create and drop a unique schema. Without the test URL, only input validation runs.
-This milestone uses manual goal and item creation and synthetic HTTP clients. It has no identity verification, per-user access control, lease renewal, automatic planning, live adapters, UI or production deployment configuration. Goal progress currently returns full history without pagination.
+This milestone uses manual goal and item creation and synthetic HTTP clients. Development mode has no identity verification, per-user access control, lease renewal, automatic planning, live adapters, UI or production deployment configuration. Goal progress currently returns full history without pagination.

@@ -12,6 +12,9 @@ import (
 //go:embed migrations/001.sql
 var initial string
 
+//go:embed migrations/002.sql
+var credentials string
+
 func migrate(ctx context.Context, db *sql.DB) error {
 	tx, e := db.BeginTx(ctx, nil)
 	if e != nil {
@@ -26,17 +29,19 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if e != nil {
 		return e
 	}
-	var applied bool
-	e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM botarch_versions WHERE version=1)").Scan(&applied)
-	if e != nil {
-		return e
-	}
-	if !applied {
-		if _, e = tx.ExecContext(ctx, initial); e != nil {
+	for i, statement := range []string{initial, credentials} {
+		var applied bool
+		e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM botarch_versions WHERE version=$1)", i+1).Scan(&applied)
+		if e != nil {
 			return e
 		}
-		if _, e = tx.ExecContext(ctx, "INSERT INTO botarch_versions VALUES(1)"); e != nil {
-			return e
+		if !applied {
+			if _, e = tx.ExecContext(ctx, statement); e != nil {
+				return e
+			}
+			if _, e = tx.ExecContext(ctx, "INSERT INTO botarch_versions VALUES($1)", i+1); e != nil {
+				return e
+			}
 		}
 	}
 	return tx.Commit()
@@ -45,6 +50,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 type service struct {
 	db    *sql.DB
 	lease time.Duration
+	admin string
 }
 type Goal struct {
 	Kind     string `json:"kind"`

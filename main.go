@@ -16,8 +16,16 @@ import (
 )
 
 func main() {
-	if os.Getenv("BOTARCH_MODE") != "dev" {
-		log.Fatal("set BOTARCH_MODE=dev for trusted local development (no authentication)")
+	mode := os.Getenv("BOTARCH_MODE")
+	admin := os.Getenv("BOTARCH_ADMIN_TOKEN")
+	if mode != "auth" && mode != "dev" {
+		log.Fatal("set BOTARCH_MODE to auth or dev")
+	}
+	if mode == "auth" && len(admin) < 32 {
+		log.Fatal("auth mode requires a randomly generated BOTARCH_ADMIN_TOKEN of at least 32 characters")
+	}
+	if mode == "dev" {
+		admin = ""
 	}
 	addr := os.Getenv("BOTARCH_ADDR")
 	if addr == "" {
@@ -39,7 +47,7 @@ func main() {
 	if e = migrate(context.Background(), db); e != nil {
 		log.Fatal(e)
 	}
-	s := service{db, 30 * time.Second}
+	s := service{db: db, lease: 30 * time.Second, admin: admin}
 	server := http.Server{Addr: addr, Handler: s.routes(), ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second}
 	log.Fatal(server.ListenAndServe())
 }
@@ -78,7 +86,7 @@ func (s service) routes() http.Handler {
 				return
 			}
 		}
-		s.created(w, s.db.QueryRowContext(r.Context(), "INSERT INTO bots(name,capabilities,status) VALUES($1,$2,$3) RETURNING id", b.Name, b.Capabilities, b.Status))
+		s.register(w, r, b)
 	})
 	m.HandleFunc("POST /v1/goals/{id}/items", func(w http.ResponseWriter, r *http.Request) {
 		id, ok := pathID(w, r)
@@ -95,6 +103,9 @@ func (s service) routes() http.Handler {
 	m.HandleFunc("POST /v1/bots/{id}/claims", func(w http.ResponseWriter, r *http.Request) {
 		id, ok := pathID(w, r)
 		if !ok {
+			return
+		}
+		if !s.owns(w, r, id) {
 			return
 		}
 		var claim json.RawMessage
@@ -116,6 +127,9 @@ func (s service) routes() http.Handler {
 		var c Completion
 		if !decode(r, w, &c) || c.BotID <= 0 || c.Token == "" || len(c.Result) == 0 {
 			bad(w)
+			return
+		}
+		if !s.owns(w, r, c.BotID) {
 			return
 		}
 		e := s.db.QueryRowContext(r.Context(), completeSQL, id, c.BotID, c.Token, string(c.Result)).Scan(&id)
@@ -140,7 +154,8 @@ func (s service) routes() http.Handler {
 		}
 		respond(w, 200, g)
 	})
-	return m
+	m.HandleFunc("POST /v1/items/{id}/renewal", s.renew)
+	return s.authorize(m)
 }
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
