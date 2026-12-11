@@ -16,14 +16,21 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
+SMOKE_CODE = "BOTARCH-SMOKE-2026"
+SMOKE_PROMPT = "Return exactly " + SMOKE_CODE
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
 
 
 class Worker:
-    def __init__(self, opts, token):
+    def __init__(self, opts, token, smoke_key=None):
         self.opts = opts
+        self.smoke_key = smoke_key
+        if opts.mode == 'deepseek-smoke' and (not opts.once or not smoke_key or not smoke_key.isascii() or not smoke_key.isprintable() or any(c.isspace() for c in smoke_key)):
+            raise ValueError('dedicated key and --once required for smoke mode')
         self.token = token
         self.http = build_opener(ProxyHandler({}), NoRedirect())
 
@@ -50,15 +57,25 @@ class Worker:
     def execute(self, prompt, expiry, renew):
         # Use a file for stdin so a worker that ignores input cannot block renewal.
         args = [self.opts.executable]
-        if self.opts.mode == "hermes":
+        if self.opts.mode in ("hermes", "deepseek-smoke"):
             args += ["chat", "--oneshot", "--quiet", "--query-file", "-"]
         end = time.monotonic() + self.opts.timeout
         with tempfile.TemporaryDirectory() as cwd, tempfile.TemporaryFile() as stdin:
+            env = {"PATH": os.defpath, "HOME": cwd, "LANG": "C.UTF-8"}
+            if self.opts.mode == "deepseek-smoke":
+                if prompt != SMOKE_PROMPT:
+                    raise ValueError("unexpected smoke instruction")
+                profile = Path(cwd) / "hermes"
+                profile.mkdir(mode=0o700)
+                (profile / '.env').touch(mode=0o600)
+                env.update(HERMES_HOME=str(profile), DEEPSEEK_API_KEY=self.smoke_key)
+                args += ["--provider", "deepseek", "--model", "deepseek-flash",
+                         "--toolsets", "clarify", "--safe-mode"]
             stdin.write(prompt.encode())
             stdin.seek(0)
             child = subprocess.Popen(args, cwd=cwd, stdin=stdin, stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL, start_new_session=True,
-                                     env={"PATH": os.defpath, "HOME": cwd, "LANG": "C.UTF-8"})
+                                     env=env)
             try:
                 output = bytearray()
                 eof = False
@@ -78,6 +95,10 @@ class Worker:
                         if eof and child.poll() is not None:
                             if child.returncode:
                                 raise ValueError("executor failed")
+                            if self.opts.mode == "deepseek-smoke":
+                                if bytes(output).rstrip(b"\r\n") != SMOKE_CODE.encode():
+                                    raise ValueError("unexpected smoke response")
+                                return SMOKE_CODE
                             return output.decode("utf-8")
                         delay = min(end - now, renew_at - now, 0.1)
                         if selector.select(delay):
@@ -107,7 +128,7 @@ def main():
     parser.add_argument("--url", default="http://127.0.0.1:8080")
     parser.add_argument("--bot", type=int, required=True)
     parser.add_argument("--executable", required=True, type=Path)
-    parser.add_argument("--mode", choices=["stdin", "hermes"], default="stdin")
+    parser.add_argument("--mode", choices=["stdin", "hermes", "deepseek-smoke"], default="stdin")
     parser.add_argument("--timeout", type=float, default=60)
     parser.add_argument("--backoff", type=float, default=2)
     parser.add_argument("--once", action="store_true")
@@ -123,7 +144,10 @@ def main():
     token = os.environ.pop("BOTARCH_BOT_TOKEN", "")
     if not token:
         parser.error("BOTARCH_BOT_TOKEN required")
-    worker = Worker(opts, token)
+    try:
+        worker = Worker(opts, token, os.environ.pop("BOTARCH_SMOKE_DEEPSEEK_KEY", None))
+    except ValueError as error:
+        parser.error(str(error))
     while True:
         try:
             worked = worker.run_one()

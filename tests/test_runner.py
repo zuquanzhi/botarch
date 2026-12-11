@@ -52,3 +52,28 @@ class ExecutorLimits(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "timed out"):
             self.worker.run_one()
         self.worker.post.assert_called_once()
+
+    def test_smoke_rejects_missing_dedicated_key_or_continuous_mode(self):
+        opts = self.worker.opts
+        opts.mode = "deepseek-smoke"
+        opts.once = True
+        with self.assertRaises(ValueError):
+            Worker(opts, "fixture")
+        opts.once = False
+        with self.assertRaises(ValueError):
+            Worker(opts, "fixture", "synthetic")
+
+    def test_smoke_accepts_only_fixed_prompt_and_result(self):
+        opts = self.worker.opts
+        opts.mode = "deepseek-smoke"
+        opts.once = True
+        worker = Worker(opts, "fixture", "synthetic")
+        self.fixture("import os; print(os.environ['DEEPSEEK_API_KEY'])")
+        claim = self.claim(10)
+        worker.post = Mock(return_value=claim)
+        with self.assertRaisesRegex(ValueError, "unexpected smoke instruction"):
+            worker.run_one()
+        claim["instruction"] = "Return exactly BOTARCH-SMOKE-2026"
+        with self.assertRaisesRegex(ValueError, "unexpected smoke response"):
+            worker.run_one()
+        self.assertEqual([c.args[0] for c in worker.post.call_args_list], ["bots/2/claims"] * 2)
