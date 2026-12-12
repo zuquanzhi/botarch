@@ -66,14 +66,15 @@ func respond(w http.ResponseWriter, status int, v any) {
 func bad(w http.ResponseWriter) { respond(w, 400, map[string]string{"error": "invalid request"}) }
 func (s service) routes() http.Handler {
 	m := http.NewServeMux()
-	m.HandleFunc("POST /v1/goals", func(w http.ResponseWriter, r *http.Request) {
-		var g Goal
-		if !decode(r, w, &g) || (g.Kind != "work" && g.Kind != "life") || strings.TrimSpace(g.Title) == "" {
-			bad(w)
-			return
-		}
-		s.created(w, s.db.QueryRowContext(r.Context(), "INSERT INTO goals(kind,title,priority) VALUES($1,$2,$3) RETURNING id", g.Kind, g.Title, g.Priority))
-	})
+	m.HandleFunc("POST /v1/goals", s.createGoal)
+	m.HandleFunc("GET /v1/goals", s.list(goalsSQL))
+	m.HandleFunc("GET /v1/bots", s.list(botsSQL))
+	m.HandleFunc("GET /v1/inbox", s.list(inboxSQL, s.admin != ""))
+	m.HandleFunc("PATCH /v1/goals/{id}", s.editGoal)
+	m.HandleFunc("POST /v1/goals/{id}/messages", s.followUp)
+	m.HandleFunc("POST /v1/decisions/{id}", s.decide)
+	m.HandleFunc("POST /v1/items/{id}/recovery", s.recoverItem)
+	m.HandleFunc("POST /v1/items/{id}/updates", s.updateItem)
 	m.HandleFunc("POST /v1/bots", func(w http.ResponseWriter, r *http.Request) {
 		var b Bot
 		if !decode(r, w, &b) || strings.TrimSpace(b.Name) == "" || len(b.Capabilities) == 0 || (b.Status != "ready" && b.Status != "offline") {
@@ -88,18 +89,7 @@ func (s service) routes() http.Handler {
 		}
 		s.register(w, r, b)
 	})
-	m.HandleFunc("POST /v1/goals/{id}/items", func(w http.ResponseWriter, r *http.Request) {
-		id, ok := pathID(w, r)
-		if !ok {
-			return
-		}
-		var item Work
-		if !decode(r, w, &item) || strings.TrimSpace(item.Capability) == "" || strings.TrimSpace(item.Instruction) == "" {
-			bad(w)
-			return
-		}
-		s.created(w, s.db.QueryRowContext(r.Context(), "INSERT INTO items(goal_id,capability,instruction) SELECT id,$2,$3 FROM goals WHERE id=$1 RETURNING id", id, item.Capability, item.Instruction))
-	})
+	m.HandleFunc("POST /v1/goals/{id}/items", s.addItem)
 	m.HandleFunc("POST /v1/bots/{id}/claims", func(w http.ResponseWriter, r *http.Request) {
 		id, ok := pathID(w, r)
 		if !ok {
@@ -108,10 +98,7 @@ func (s service) routes() http.Handler {
 		if !s.owns(w, r, id) {
 			return
 		}
-		var claim json.RawMessage
-		e := s.withBotLock(r.Context(), id, func(tx *sql.Tx) error {
-			return tx.QueryRowContext(r.Context(), claimSQL, id, s.lease.Milliseconds()).Scan(&claim)
-		})
+		claim, e := s.claim(r.Context(), id)
 		if errors.Is(e, sql.ErrNoRows) {
 			w.WriteHeader(204)
 			return
@@ -134,7 +121,7 @@ func (s service) routes() http.Handler {
 		if !s.owns(w, r, c.BotID) {
 			return
 		}
-		e := s.db.QueryRowContext(r.Context(), completeSQL, id, c.BotID, c.Token, string(c.Result)).Scan(&id)
+		e := s.complete(r.Context(), id, c)
 		if errors.Is(e, sql.ErrNoRows) {
 			respond(w, 409, map[string]string{"error": "claim is no longer valid"})
 			return
@@ -171,7 +158,10 @@ func failure(w http.ResponseWriter, e error) bool {
 	if e == nil {
 		return false
 	}
-	if errors.Is(e, sql.ErrNoRows) {
+	var problem requestError
+	if errors.As(e, &problem) {
+		respond(w, problem.code, map[string]string{"error": problem.message})
+	} else if errors.Is(e, sql.ErrNoRows) {
 		respond(w, 404, map[string]string{"error": "resource missing"})
 	} else {
 		log.Printf("database operation failed: %T", e)
@@ -179,10 +169,10 @@ func failure(w http.ResponseWriter, e error) bool {
 	}
 	return true
 }
-func (s service) created(w http.ResponseWriter, row *sql.Row) {
-	var id int64
-	if failure(w, row.Scan(&id)) {
-		return
-	}
-	respond(w, 201, map[string]int64{"id": id})
+
+type requestError struct {
+	code    int
+	message string
 }
+
+func (e requestError) Error() string { return e.message }

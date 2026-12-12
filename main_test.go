@@ -131,8 +131,11 @@ func TestAuthenticatedUpgrade(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	var claim string
-	if e = db.QueryRow(claimSQL, 1, 30000).Scan(&claim); e != nil {
+	// Use only v1 columns when seeding an actual pre-migration lease.
+	if _, e = db.Exec(`WITH leased AS (
+		UPDATE items SET state='leased',bot_id=1,token=gen_random_uuid(),
+		expires_at=clock_timestamp()+interval '30 seconds' WHERE id=1 RETURNING *
+	) INSERT INTO attempts(item_id,bot_id,expires_at) SELECT id,bot_id,expires_at FROM leased`); e != nil {
 		t.Fatal(e)
 	}
 	if e = migrate(context.Background(), db); e != nil {
@@ -151,6 +154,14 @@ func TestOfflineProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	runWorkerSmoke(t, db, "tests/provider_smoke.py", 10*time.Second)
+}
+
+func TestCoordination(t *testing.T) {
+	db := testDB(t)
+	if err := migrate(context.Background(), db); err != nil {
+		t.Fatal(err)
+	}
+	runWorkerSmoke(t, db, "tests/coordination_smoke.py", 15*time.Second)
 }
 
 func runWorkerSmoke(t *testing.T, db *sql.DB, script string, lease time.Duration) {

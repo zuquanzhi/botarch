@@ -1,0 +1,196 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/lib/pq"
+)
+
+// Every transition that can create a successor, resolve a decision or close
+// a goal takes this lock first. Workers never hold it while doing their work.
+type goalState struct {
+	ID          int64
+	Status      string
+	Coordinator sql.NullInt64
+	Auto        pq.StringArray
+	Used, Limit int
+}
+
+func lockGoal(ctx context.Context, tx *sql.Tx, id int64) (goalState, error) {
+	var g goalState
+	err := tx.QueryRowContext(ctx, `SELECT id,status,coordinator_id,auto_capabilities,auto_used,auto_limit
+        FROM goals WHERE id=$1 FOR UPDATE`, id).Scan(&g.ID, &g.Status, &g.Coordinator, &g.Auto, &g.Used, &g.Limit)
+	return g, err
+}
+
+func validText(value string, limit int) bool {
+	return strings.TrimSpace(value) != "" && len(value) <= limit && !strings.ContainsRune(value, 0)
+}
+
+func (s service) createGoal(w http.ResponseWriter, r *http.Request) {
+	var g Goal
+	if !decode(r, w, &g) || (g.Kind != "work" && g.Kind != "life") || !validText(g.Title, 65536) ||
+		len(g.Constraints) > 4096 || strings.ContainsRune(g.Constraints, 0) || g.AutoLimit < 0 || g.AutoLimit > 100 ||
+		(g.CoordinatorID == nil && (g.AutoLimit != 0 || len(g.AutoCapabilities) > 0)) ||
+		(g.CoordinatorID != nil && (*g.CoordinatorID <= 0 || len(g.Title) > 4096)) {
+		bad(w)
+		return
+	}
+	for _, capability := range g.AutoCapabilities {
+		if !validText(capability, 128) || capability == "coordinate" {
+			bad(w)
+			return
+		}
+	}
+	if len(g.AutoCapabilities) > 0 && g.AutoLimit == 0 {
+		bad(w)
+		return
+	}
+	ctx := r.Context()
+	var id int64
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
+		if g.CoordinatorID != nil {
+			var eligible bool
+			err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM bots
+                WHERE id=$1 AND status='ready' AND 'coordinate'=ANY(capabilities)
+                AND (NOT $2 OR credential_hash IS NOT NULL))`, *g.CoordinatorID, s.admin != "").Scan(&eligible)
+			if err != nil {
+				return err
+			}
+			if !eligible {
+				return requestError{409, "coordinator must be a ready bot with the coordinate capability"}
+			}
+		}
+		err := tx.QueryRowContext(ctx, `INSERT INTO goals(kind,title,priority,constraints,coordinator_id,auto_capabilities,auto_limit)
+            VALUES($1,$2,$3,$4,$5,coalesce($6::text[],'{}'),$7) RETURNING id`,
+			g.Kind, g.Title, g.Priority, g.Constraints, g.CoordinatorID, g.AutoCapabilities, g.AutoLimit).Scan(&id)
+		if err != nil || g.CoordinatorID == nil {
+			return err
+		}
+		return queueTurn(ctx, tx, id, nil, g.Title, "New goal")
+	})
+	if !failure(w, err) {
+		respond(w, 201, map[string]int64{"id": id})
+	}
+}
+
+func (s service) addItem(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var item Work
+	if !decode(r, w, &item) || !validText(item.Capability, 65536) || !validText(item.Instruction, 65536) {
+		bad(w)
+		return
+	}
+	ctx := r.Context()
+	var itemID int64
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
+		g, err := lockGoal(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if g.Status == "closed" {
+			return requestError{409, "goal is closed"}
+		}
+		if g.Coordinator.Valid {
+			return requestError{409, "send a message to the coordinator instead of adding manual work"}
+		}
+		return tx.QueryRowContext(ctx, `INSERT INTO items(goal_id,capability,instruction) VALUES($1,$2,$3) RETURNING id`,
+			id, item.Capability, item.Instruction).Scan(&itemID)
+	})
+	if !failure(w, err) {
+		respond(w, 201, map[string]int64{"id": itemID})
+	}
+}
+
+func (s service) editGoal(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var change struct {
+		Status   string `json:"status"`
+		Priority *int32 `json:"priority"`
+	}
+	if !decode(r, w, &change) || (change.Status == "" && change.Priority == nil) ||
+		(change.Status != "" && change.Status != "active" && change.Status != "paused" && change.Status != "closed") {
+		bad(w)
+		return
+	}
+	ctx := r.Context()
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
+		g, err := lockGoal(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if g.Status == "closed" {
+			if change.Status == "closed" && change.Priority == nil {
+				return nil
+			}
+			return requestError{409, "goal is closed"}
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE goals SET status=coalesce(nullif($2,''),status),
+            priority=coalesce($3,priority) WHERE id=$1`, id, change.Status, change.Priority)
+		if err != nil || change.Status != "closed" {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE items SET state='cancelled',token=NULL,expires_at=NULL
+            WHERE goal_id=$1 AND state IN ('queued','leased')`, id)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE decisions d SET status='cancelled',resolved_at=clock_timestamp()
+            FROM items i WHERE d.item_id=i.id AND i.goal_id=$1 AND d.status='pending'`, id)
+		return err
+	})
+	if !failure(w, err) {
+		w.WriteHeader(204)
+	}
+}
+
+// A report ends a round. Only a user can start another one, so replaying a
+// message while its successor is pending cannot start a competing branch.
+func (s service) followUp(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var input struct {
+		Message  string `json:"message"`
+		ReportID int64  `json:"report_id"`
+	}
+	if !decode(r, w, &input) || !validText(input.Message, 4096) || input.ReportID <= 0 {
+		bad(w)
+		return
+	}
+	ctx := r.Context()
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
+		g, err := lockGoal(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if !g.Coordinator.Valid || g.Status != "active" {
+			return requestError{409, "active coordinated goal required"}
+		}
+		var report int64
+		err = tx.QueryRowContext(ctx, `SELECT id FROM items WHERE goal_id=$1 AND id=$2
+            AND kind='coordination' AND state='completed' AND result->>'action'='report'
+            AND NOT EXISTS (SELECT FROM items WHERE source_item_id=$2)`, id, input.ReportID).Scan(&report)
+		if errors.Is(err, sql.ErrNoRows) {
+			return requestError{409, "expected the latest unanswered report"}
+		}
+		if err != nil {
+			return err
+		}
+		return queueTurn(ctx, tx, id, report, input.Message, "User follow-up")
+	})
+	if !failure(w, err) {
+		w.WriteHeader(204)
+	}
+}
