@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'codex/**']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: botarch_test
+          POSTGRES_PASSWORD: local-ci-fixture
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d botarch_test"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11'
+      - name: Check formatting and static analysis
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -d . && exit 1; }
+          go vet ./...
+          bash -n scripts/demo.sh
+          bash -n scripts/hermes-smoke.sh
+      - name: Exercise the POSIX worker and offline adapters
+        run: python3 -B -m unittest discover -s tests -v
+      - name: Run PostgreSQL integration tests with the Go race detector
+        env:
+          BOTARCH_TEST_DATABASE_URL: postgres://postgres:local-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/botarch_test?sslmode=disable
+        run: go test -race -count=1 -v ./...
+      - name: Verify the documented clean start
+        run: bash scripts/demo.sh
