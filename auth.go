@@ -27,7 +27,7 @@ func (s service) authorize(m *http.ServeMux) http.Handler {
 			return
 		}
 		_, pattern := m.Handler(r)
-		worker := pattern == "POST /v1/bots/{id}/claims" || pattern == "POST /v1/items/{id}/completion" ||
+		worker := pattern == "GET /v1/me" || pattern == "POST /v1/bots/{id}/claims" || pattern == "POST /v1/items/{id}/completion" ||
 			pattern == "POST /v1/items/{id}/renewal" || pattern == "POST /v1/items/{id}/updates"
 		digest := sha256.Sum256([]byte(token))
 		admin := sha256.Sum256([]byte(s.admin))
@@ -55,6 +55,26 @@ func (s service) authorize(m *http.ServeMux) http.Handler {
 		m.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), workerKey{}, id)))
 	})
 }
+
+// Allow a worker to check its own registration without acquiring a lease
+// or exposing other bots, goals or credentials.
+func (s service) me(w http.ResponseWriter, r *http.Request) {
+	id, ok := r.Context().Value(workerKey{}).(int64)
+	if !ok {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	var bot Bot
+	err := s.db.QueryRowContext(r.Context(), "SELECT name,capabilities,status FROM bots WHERE id=$1", id).
+		Scan(&bot.Name, &bot.Capabilities, &bot.Status)
+	if !failure(w, err) {
+		respond(w, http.StatusOK, struct {
+			ID int64 `json:"id"`
+			Bot
+		}{id, bot})
+	}
+}
+
 func (s service) owns(w http.ResponseWriter, r *http.Request, id int64) bool {
 	if s.admin != "" && r.Context().Value(workerKey{}) != id {
 		w.WriteHeader(403)

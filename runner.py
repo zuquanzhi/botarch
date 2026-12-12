@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 from datetime import datetime
+from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -181,6 +182,11 @@ def identity(path):
     return data["id"], data["url"], token
 
 
+def stop_worker(_signum, _frame):
+    # Let execute() tear down its separate process group before exiting.
+    raise SystemExit(0)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url")
@@ -237,12 +243,14 @@ def main():
         worker = Worker(opts, token, os.environ.pop("BOTARCH_SMOKE_DEEPSEEK_KEY", None), adapter_token)
     except ValueError as error:
         parser.error(str(error))
+    signal.signal(signal.SIGTERM, stop_worker)
     while True:
         try:
             worked = worker.run_one()
-        except (HTTPError, URLError, OSError, ValueError) as exc:
+        except (HTTPError, URLError, OSError, HTTPException, ValueError) as exc:
             # Never print request details, credentials, prompts or executor output.
-            print("worker request or execution failed", file=sys.stderr)
+            detail = f"HTTP {exc.code}" if isinstance(exc, HTTPError) else "request or execution failed"
+            print(f"bot #{opts.bot} · {detail}", file=sys.stderr)
             if opts.once or isinstance(exc, HTTPError) and exc.code in (401, 403):
                 return 1
             worked = False
@@ -253,4 +261,7 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)

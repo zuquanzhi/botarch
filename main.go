@@ -66,6 +66,7 @@ func respond(w http.ResponseWriter, status int, v any) {
 func bad(w http.ResponseWriter) { respond(w, 400, map[string]string{"error": "invalid request"}) }
 func (s service) routes() http.Handler {
 	m := http.NewServeMux()
+	m.HandleFunc("GET /v1/me", s.me)
 	m.HandleFunc("POST /v1/goals", s.createGoal)
 	m.HandleFunc("GET /v1/goals", s.list(goalsSQL))
 	m.HandleFunc("GET /v1/bots", s.list(botsSQL))

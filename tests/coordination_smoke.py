@@ -61,6 +61,8 @@ lead = bot("lead", "coordinate")
 other = bot("other", "coordinate")
 writer = bot("writer", "writing")
 key = lead["bot_token"]
+call("me", admin, method="GET", status=403)
+assert call("me", key, method="GET") == dict(id=lead["id"], name="lead", capabilities=["coordinate"], status="ready")
 for route in ("bots", "goals", "inbox"):
     call(route, key, method="GET", status=403)
 assert get("inbox") == {"decisions": [], "stalled": [], "unmatched": []}

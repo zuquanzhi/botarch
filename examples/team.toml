@@ -1,0 +1,29 @@
+# Offline example. Each bot uses the same synthetic JSON executable.
+# Executables are resolved relative to this file.
+[[bots]]
+name = "lead"
+capabilities = ["coordinate"]
+mode = "json"
+executable = "team_bot.py"
+backoff = 0.5
+
+[[bots]]
+name = "reader"
+capabilities = ["research"]
+mode = "json"
+executable = "team_bot.py"
+backoff = 0.5
+
+[[bots]]
+name = "developer"
+capabilities = ["coding"]
+mode = "json"
+executable = "team_bot.py"
+backoff = 0.5
+
+[[bots]]
+name = "writer"
+capabilities = ["writing"]
+mode = "json"
+executable = "team_bot.py"
+backoff = 0.5

@@ -10,6 +10,7 @@ import (
 
 const botsSQL = `SELECT coalesce(jsonb_agg(jsonb_build_object(
     'id',b.id,'name',b.name,'status',b.status,'capabilities',b.capabilities,
+    'authenticated',b.credential_hash IS NOT NULL,
     'busy',EXISTS(SELECT FROM items i WHERE i.bot_id=b.id AND i.state='leased' AND i.expires_at>statement_timestamp()))
     ORDER BY b.id),'[]'::jsonb) FROM bots b`
 

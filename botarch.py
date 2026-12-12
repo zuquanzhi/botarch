@@ -109,6 +109,8 @@ def show(data, command):
         for item in data["items"]:
             print(safe(f"  #{item['id']} {describe_item(item)}"))
             for attempt in item["attempts"]:
+                outcome = "completed" if attempt["completed_at"] else f"lease until {attempt['expires_at']}"
+                print(f"    attempt #{attempt['id']} · bot #{attempt['bot_id']} · {outcome}")
                 for update in attempt["updates"]:
                     print(safe(f"    bot #{attempt['bot_id']} — {update['message']}"))
         for d in data["decisions"]:
@@ -131,13 +133,19 @@ def show(data, command):
 def chat(client, goal_id):
     """Wait for this goal only. Leaving the terminal never closes a goal."""
     seen = set()
+    updates = set()
     while True:
         goal = client.get(f"goals/{goal_id}")
         for item in goal["items"]:
             key = (item["id"], item["state"])
             if key not in seen:
-                print(safe(describe_item(item)), flush=True)
+                print(safe(f"#{item['id']} {describe_item(item)}"), flush=True)
                 seen.add(key)
+            for attempt in item.get("attempts", []):
+                for update in attempt["updates"]:
+                    if update["id"] not in updates:
+                        print(safe(f"  bot #{attempt['bot_id']} · {update['message']}"), flush=True)
+                        updates.add(update["id"])
         if goal["status"] != "active":
             print(f"Goal is {goal['status']}.")
             return
@@ -201,6 +209,18 @@ def register(client, args):
     return {"id": bot["id"], "identity": str(args.out)}
 
 
+def coordinator_id(client, lead):
+    if lead == "auto":
+        choices = [b["id"] for b in client.get("bots")
+                   if b["status"] == "ready" and b["authenticated"] and "coordinate" in b["capabilities"]]
+        if len(choices) != 1:
+            raise ValueError("expected one ready coordinator. Check 'bots' and set --lead ID")
+        return choices[0]
+    if not lead.isdecimal() or int(lead) < 1:
+        raise ValueError("--lead requires a positive bot ID or auto")
+    return int(lead)
+
+
 def run(client, args):
     cmd = args.command
     if cmd == "register":
@@ -208,12 +228,19 @@ def run(client, args):
     if cmd in ("goals", "bots", "inbox"):
         return client.get(cmd)
     if cmd == "goal":
+        if args.chat and args.json:
+            raise ValueError("--chat is interactive and cannot be combined with --json")
         spec = dict(kind=args.kind, title=args.title, priority=args.priority, constraints=args.constraints)
-        if args.lead:
-            spec.update(coordinator_id=args.lead, auto_capabilities=args.auto, auto_limit=args.limit)
+        if args.lead is not None or args.chat:
+            lead = coordinator_id(client, args.lead if args.lead is not None else "auto")
+            spec.update(coordinator_id=lead, auto_capabilities=args.auto, auto_limit=args.limit)
         elif args.auto or args.limit:
             raise ValueError("--auto and --limit require --lead")
-        return client.call("goals", spec, 201)
+        created = client.call("goals", spec, 201)
+        if args.chat:
+            print(f"Goal #{created['id']} · return later with: python3 botarch.py chat {created['id']}", flush=True)
+            return chat(client, created["id"])
+        return created
     if cmd == "show":
         return client.get(f"goals/{args.id}")
     if cmd == "chat":
@@ -249,7 +276,8 @@ def parser():
     goal.add_argument("--kind", choices=["work", "life"], default="work")
     goal.add_argument("--priority", type=int, default=0)
     goal.add_argument("--constraints", default="")
-    goal.add_argument("--lead", type=int, help="ID of the coordinator bot")
+    goal.add_argument("--lead", help="ID of the coordinator bot, or auto if exactly one is ready")
+    goal.add_argument("--chat", action="store_true", help="Follow the new goal interactively (implies --lead auto)")
     goal.add_argument("--auto", nargs="+", default=[], help="Preauthorized routine capabilities")
     goal.add_argument("--limit", type=int, default=0, help="Maximum automatically delegated steps")
     for name in ("goals", "bots", "inbox"):
