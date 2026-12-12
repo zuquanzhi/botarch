@@ -5,7 +5,6 @@ import os
 import select
 import selectors
 import signal
-import stat
 import subprocess
 import sys
 import tempfile
@@ -15,7 +14,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from botarch import DEFAULT_URL, local_origin, safe
+from botarch import DEFAULT_URL, check_private_file, identity_path, local_origin, safe
 from bridge import COORDINATOR, check_endpoint
 
 
@@ -171,10 +170,8 @@ def heartbeat(expiry):
 
 
 def identity(path):
-    with path.open(encoding="utf-8") as f:
-        info = os.fstat(f.fileno())
-        if not stat.S_ISREG(info.st_mode) or (os.name == "posix" and info.st_mode & 0o077):
-            raise ValueError("expected a private identity file (chmod 600)")
+    with identity_path(path).open(encoding="utf-8") as f:
+        check_private_file(f.fileno())
         data = json.load(f)
     if not isinstance(data, dict) or type(data.get("id")) is not int or not isinstance(data.get("url"), str):
         raise ValueError("invalid identity")

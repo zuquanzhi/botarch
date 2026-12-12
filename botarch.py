@@ -3,14 +3,32 @@ import argparse
 import ipaddress
 import json
 import os
+import stat
+import subprocess
 import sys
 import time
 from http.client import HTTPConnection, HTTPException
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from urllib.parse import urlsplit
 
 
 DEFAULT_URL = "http://127.0.0.1:8080"
+
+
+def identity_path(path):
+    # Cygwin bypasses POSIX permissions for native drive-letter paths, including
+    # the paths passed to the demo by a Windows Go test binary.
+    if sys.platform == "cygwin" and PureWindowsPath(path).drive:
+        path = Path(subprocess.check_output(
+            ["/usr/bin/cygpath", "-u", "--", str(path)], text=True).rstrip("\n"))
+    return path
+
+
+def check_private_file(fd):
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or (
+            os.name == "posix" and (info.st_uid != os.geteuid() or info.st_mode & 0o077)):
+        raise ValueError("identity must be a private file owned by this user (chmod 600)")
 
 
 def local_origin(value):
@@ -164,19 +182,21 @@ def chat(client, goal_id):
 
 
 def register(client, args):
-    if args.out.suffix != ".json":
+    path = identity_path(args.out)
+    if path.suffix != ".json":
         raise ValueError("use a private .json identity path")
-    args.out.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Reserve the file before issuing the one-time credential.
-    fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as output:
+            check_private_file(output.fileno())
             bot = client.call("bots", dict(name=args.name, capabilities=args.capabilities, status="ready"), 201)
             if not bot.get("bot_token"):
                 raise APIError("registration requires an auth-mode service")
             json.dump(dict(url=args.url, id=bot["id"], bot_token=bot["bot_token"]), output)
     except BaseException:
-        args.out.unlink(missing_ok=True)
+        path.unlink(missing_ok=True)
         raise
     return {"id": bot["id"], "identity": str(args.out)}
 

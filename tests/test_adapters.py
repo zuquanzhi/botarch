@@ -1,0 +1,146 @@
+"""No network access outside the process is required."""
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import botarch
+import bridge
+import runner
+
+
+class IdentityTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "writer.bot.json"
+        self.args = SimpleNamespace(url=botarch.DEFAULT_URL, out=self.path, name="writer", capabilities=["writing"])
+        self.client = Mock()
+        self.client.call.return_value = {"id": 17, "bot_token": "synthetic"}
+
+    def test_exclusive_registration_keeps_token_out_of_output(self):
+        result = botarch.register(self.client, self.args)
+        self.assertEqual(result, {"id": 17, "identity": str(self.path)})
+        self.assertEqual(runner.identity(self.path), (17, self.args.url, "synthetic"))
+        with self.assertRaises(FileExistsError):
+            botarch.register(self.client, self.args)
+        self.client.call.assert_called_once()
+        self.assertEqual(runner.identity(self.path)[2], "synthetic")
+
+    def test_never_issue_a_credential_if_storage_is_unsafe(self):
+        with patch("botarch.check_private_file", side_effect=ValueError("unsafe")):
+            with self.assertRaises(ValueError):
+                botarch.register(self.client, self.args)
+        self.client.call.assert_not_called()
+        self.assertFalse(self.path.exists())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permission bits")
+    def test_reject_group_readable_identity(self):
+        botarch.register(self.client, self.args)
+        self.path.chmod(0o640)
+        with self.assertRaisesRegex(ValueError, "private file"):
+            runner.identity(self.path)
+
+    def test_error_cleans_up_reserved_file(self):
+        self.client.call.side_effect = botarch.APIError("registration failed")
+        with self.assertRaises(botarch.APIError):
+            botarch.register(self.client, self.args)
+        self.assertFalse(self.path.exists())
+
+
+class BridgeTests(unittest.TestCase):
+    def test_adapter_and_workspace_destinations_are_separate(self):
+        for origin in ["http://127.0.0.1:9000", "http://[::1]"]:
+            botarch.local_origin(origin)
+            bridge.check_endpoint(origin + "/run", False)
+        for endpoint in ["http://remote.example", "http://user@127.0.0.1", "ftp://127.0.0.1",
+                         "http://127.0.0.1:0", "http://127.0.0.1:90000", "http://127.0.0.1?x=y",
+                         "https://remote.example", "http://127.0.0.1:123#test"]:
+            with self.subTest(endpoint=endpoint):
+                with self.assertRaises(ValueError):
+                    botarch.local_origin(endpoint)
+                with self.assertRaises(ValueError):
+                    bridge.check_endpoint(endpoint, False)
+        with self.assertRaises(ValueError):
+            bridge.check_endpoint("http://remote.example", True)
+        self.assertEqual(bridge.check_endpoint("https://remote.example/v1/chat/completions", True).hostname,
+                         "remote.example")
+
+    def request(self, status, body, job_kind="work"):
+        with patch("bridge.HTTPConnection") as connect:
+            response = connect.return_value.getresponse.return_value.__enter__.return_value
+            response.status = status
+            response.read.return_value = body
+            try:
+                return bridge.request_job({"kind": job_kind}, "chat", "http://127.0.0.1/chat",
+                                          "fixture", "adapter-secret", False, 1)
+            finally:
+                connect.assert_called_once()
+                connect.return_value.request.assert_called_once()
+                connect.return_value.close.assert_called_once()
+
+    def test_no_redirects_large_answers_or_partial_generations(self):
+        for status, body in [(307, b""), (200, b"x" * 65537), (200, b"not JSON"),
+                             (200, b'{"choices":[{"finish_reason":"length"}]}'),
+                             (200, b'{"choices":[{"message":{"content":"hi","tool_calls":[{}]}}]}')]:
+            with self.subTest(status=status, size=len(body)):
+                with self.assertRaises(ValueError):
+                    self.request(status, body)
+
+    def test_only_coordinator_responses_are_interpreted_as_actions(self):
+        proposal = dict(action="report", message="Synthetic report")
+        raw = json.dumps({"choices": [{"message": {"content": json.dumps(proposal)}}]}).encode()
+        self.assertEqual(self.request(200, raw), {"stdout": json.dumps(proposal)})
+        self.assertEqual(self.request(200, raw, "coordination"), proposal)
+
+    def test_untrusted_job_cannot_change_destination_or_see_internal_fields(self):
+        worker = runner.Worker(SimpleNamespace(mode="webhook", bot=1), "bot-secret")
+        job = dict(id=2, kind="work", goal_id=1, capability="writing", instruction="data",
+                   lease_token="lease-secret", expires_at="unused", token="extra",
+                   endpoint="http://wrong.example")
+        worker.post = Mock(side_effect=[job, None])
+        worker.execute = Mock(return_value='{"answer":"done"}')
+        worker.run_one()
+        sent = json.loads(worker.execute.call_args.args[0])
+        self.assertEqual(set(sent), {"id", "kind", "goal_id", "capability", "instruction"})
+        self.assertEqual(worker.post.call_args.args[1]["result"], {"answer": "done"})
+
+    def test_manual_worker_renews_before_receiving_an_answer(self):
+        worker = runner.Worker(SimpleNamespace(mode="manual", timeout=5), "fixture")
+        expiry = (datetime.now(timezone.utc) + timedelta(seconds=10)).isoformat()
+        renew = Mock(return_value=expiry)
+        with patch("runner.select.select", side_effect=[([], [], []), ([1], [], [])]), \
+                patch("sys.stdin", io.StringIO("completed manually\n")), redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(worker.manual("task \x1b[31m", expiry, renew), "completed manually")
+        self.assertNotIn("\x1b", out.getvalue())
+        renew.assert_called_once()
+
+
+class OperatorTests(unittest.TestCase):
+    def test_explicit_decision_and_detach(self):
+        client = Mock()
+        proposal = {"action": "delegate", "capability": "writing", "instruction": "Draft", "reason": "Intro",
+                    "risk": "permission"}
+        pending = dict(items=[dict(id=4, state="completed", kind="coordination", result=proposal)],
+                       status="active", coordinator_id=5,
+                       decisions=[dict(id=7, item_id=4, status="pending", kind="approval", reason="Needs approval")])
+        for inputs, decision in [([""], None), (["yes", ""], None),
+                                 (["approve"], {"action": "approve"}),
+                                 (["reject try locally"], {"action": "reject", "message": "try locally"})]:
+            with self.subTest(inputs=inputs):
+                client.reset_mock()
+                client.get.side_effect = [pending] * len(inputs) + [dict(pending, status="paused")]
+                with patch("builtins.input", side_effect=inputs), redirect_stdout(io.StringIO()):
+                    botarch.chat(client, 1)
+                if decision:
+                    client.call.assert_called_once_with("decisions/7", decision, 204)
+                else:
+                    client.call.assert_not_called()

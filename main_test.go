@@ -174,6 +174,14 @@ func TestCoordination(t *testing.T) {
 	runWorkerSmoke(t, db, "tests/coordination_smoke.py", 15*time.Second)
 }
 
+func TestAdapterRoundTrip(t *testing.T) {
+	db := testDB(t)
+	if err := migrate(context.Background(), db); err != nil {
+		t.Fatal(err)
+	}
+	runWorkerSmoke(t, db, "tests/adapter_smoke.py", 10*time.Second)
+}
+
 func runWorkerSmoke(t *testing.T, db *sql.DB, script string, lease time.Duration) {
 	t.Helper()
 	var secret [32]byte
