@@ -1,0 +1,231 @@
+// Run through TestWorkspaceBrowser. The Go harness owns a fresh database
+// schema, a loopback server and all credentials. No model or account is used.
+const assert = require("node:assert/strict");
+const { chromium } = require(process.env.BOTARCH_PLAYWRIGHT_CORE);
+const base = process.argv[2];
+const admin = process.env.BOTARCH_ADMIN_TOKEN;
+
+async function api(path, body, credential = admin) {
+  const response = await fetch(base + "/v1/" + path, {
+    method: body ? "POST" : "GET", redirect: "error",
+    headers: { Authorization: "Bearer " + credential, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  assert.ok(response.ok, path + " returned " + response.status);
+  return response.status === 204 ? null : response.json();
+}
+
+function register(name, capability) {
+  return api("bots", { name, capabilities: [capability], status: "ready" });
+}
+
+async function claim(bot) {
+  const job = await api("bots/" + bot.id + "/claims", {}, bot.bot_token);
+  assert.ok(job, "expected work for #" + bot.id);
+  return job;
+}
+
+async function finish(bot, result, job = null) {
+  job ??= await claim(bot);
+  await api("items/" + job.id + "/completion", {
+    bot_id: bot.id, lease_token: job.lease_token, result,
+  }, bot.bot_token);
+  return job;
+}
+
+async function exercise(browser) {
+  const page = await browser.newPage({ locale: "en-US", viewport: { width: 1440, height: 980 } });
+  page.setDefaultTimeout(7000);
+  const errors = [];
+  page.on("pageerror", err => errors.push(err.message));
+  page.on("request", req => {
+    if (!req.url().startsWith(base + "/") || req.url().includes(admin)) errors.push("unexpected request");
+  });
+  const button = name => page.getByRole("button", { name, exact: true });
+  const submit = async name => {
+    await page.locator("dialog").getByRole("button", { name, exact: true }).click();
+    await page.locator("dialog").waitFor({ state: "hidden" });
+  };
+  const refresh = async () => {
+    await page.locator("#refresh").click();
+    await page.locator("#refresh:enabled").waitFor();
+  };
+  const see = text => page.locator("#content").getByText(text, { exact: true }).first().waitFor();
+  const fit = async () => assert.ok(await page.evaluate(() =>
+    document.documentElement.scrollWidth <= window.innerWidth), "horizontal overflow");
+  const login = async token => {
+    await page.locator("#token").fill(token);
+    await button("Connect").click();
+    assert.equal(await page.locator("#token").inputValue(), "");
+  };
+  const lead = await register("Atlas", "coordinate");
+  const reader = await register("Scout", "research");
+  const developer = await register("Patch", "coding");
+  const writer = await register("Quill", "writing");
+  await page.goto(base);
+  await login(lead.bot_token);
+  await page.locator("#login-error").getByText("Check the admin token for this server.").waitFor();
+  await login(admin);
+  await see("Give the team a goal");
+  await page.locator("#new-goal").click();
+  const title = "Help new users finish setup";
+  await page.locator("[name=title]").fill(title);
+  await page.locator("[name=constraints]").fill("Use the sample project only. Keep all changes local and draft documentation for review.");
+  await page.getByLabel("Priority").fill("90");
+  assert.equal(await page.locator("dialog :checked[type=checkbox]").count(), 0);
+  await page.getByLabel("research").check();
+  await page.getByLabel("coding").check();
+  await page.getByLabel("Automatic step limit").fill("2");
+  await submit("Create goal");
+  const goal = (await api("goals"))[0];
+  assert.equal(goal.priority, 90);
+  assert.equal(goal.coordinator_id, lead.id);
+  assert.equal(goal.auto_limit, 2);
+  const path = "goals/" + goal.id;
+  const other = await api("goals", { title: "Plan the next study cycle", kind: "life", priority: 30 });
+  await api("goals", { title: "Compare local data tools", kind: "work", priority: 50 });
+  await api("goals/" + other.id + "/items", { capability: "tutoring", instruction: "Find a study partner." });
+  const delegate = (capability, instruction, reason) => finish(lead,
+    { action: "delegate", capability, instruction, reason, risk: "routine" });
+  await delegate("research", "Find the main obstacle in the sample onboarding flow.",
+    "Start with the issue that blocks the most people.");
+  await finish(reader, "The sample exits silently when a required setting is missing.");
+  await delegate("coding", "Propose a fix for the silent startup failure.",
+    "The first run should explain what is missing and how to fix it.");
+  const work = await claim(developer);
+  await api("items/" + work.id + "/updates", {
+    bot_id: developer.id, lease_token: work.lease_token, message: "Checked the empty configuration case.",
+  }, developer.bot_token);
+  await finish(developer, "Show the missing setting name and point to the local configuration file.", work);
+  await delegate("writing", "Draft a quickstart note for the new configuration check.",
+    "Explain how to fix an incomplete setup before the first run.");
+  await refresh();
+  await see("Approval needed");
+  await see("2 / 2");
+  await fit();
+  assert.equal((await api(path)).work_completed, 2);
+  assert.equal(await api("bots/" + writer.id + "/claims", {}, writer.bot_token), null);
+  await page.locator("details summary").first().click();
+  await page.getByText("Checked the empty configuration case.").waitFor();
+  await page.locator("details summary").first().click();
+  const screenshot = process.env.BOTARCH_SCREENSHOT;
+  if (screenshot) await page.screenshot({ path: screenshot });
+  await page.setViewportSize({ width: 384, height: 840 });
+  await fit();
+  await button("Menu").click();
+  await page.locator("#nav a[href='#inbox']").click();
+  await see("No matching bot");
+  await page.getByRole("link", { name: title, exact: true }).click();
+  await button("Approve once").click();
+  await see("Approved");
+  const write = await claim(writer);
+  assert.equal(write.goal_id, goal.id);
+  assert.equal(write.instruction, "Draft a quickstart note for the new configuration check.");
+  const unsafe = "<img src=x onerror=alert(1)> 只是一段文本";
+  await finish(writer, unsafe, write);
+  await finish(lead, { action: "report", message: "Draft ready. Nothing published." });
+  await refresh();
+  await see(unsafe);
+  assert.equal(await page.locator("#content img").count(), 0);
+  await page.locator(".tabs button").last().click();
+  await see(unsafe);
+  assert.equal(await page.locator("article").count(), 3);
+  await button("Follow up").click();
+  await page.locator("[name=message]").fill("Check another case.");
+  await submit("Follow up");
+  const next = await finish(lead, { action: "ask", message: "Which operating system?" });
+  assert.equal(next.instruction, "Check another case.");
+  await refresh();
+  await button("Answer").click();
+  await page.locator("[name=message]").fill("Linux");
+  await submit("Answer");
+  const answer = await finish(lead, { action: "delegate", capability: "writing",
+    instruction: "Publish the note.", reason: "Proposed release.", risk: "external" });
+  assert.equal(answer.instruction, "Linux");
+  await refresh();
+  await see("Declared risk · External action");
+  await button("Decline").click();
+  await page.locator("[name=message]").fill("Keep this local.");
+  await submit("Decline");
+  const declined = await finish(lead, { action: "report", message: "Local only." });
+  assert.equal(declined.instruction, "Keep this local.");
+  await refresh();
+  assert.equal((await api(path)).status, "active");
+  await button("Pause").click();
+  await button("Resume").waitFor();
+  assert.equal((await api(path)).status, "paused");
+  await button("Resume").click();
+  await button("Pause").waitFor();
+  await button("Priority").click();
+  await page.locator("dialog").getByLabel("Priority", { exact: true }).fill("27");
+  await submit("Save");
+  assert.equal((await api(path)).priority, 27);
+  await page.locator("#language").selectOption("zh");
+  await button("继续对话").waitFor();
+  await fit();
+  await page.locator("#language").selectOption("ja");
+  await button("追加の依頼").waitFor();
+  await fit();
+  await page.locator("#language").selectOption("en");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await button("Close goal").click();
+  await submit("Close goal");
+  const saved = await api(path);
+  assert.equal(saved.status, "closed");
+  assert.equal(saved.work_completed, 3);
+  assert.deepEqual(saved.decisions.map(d => d.status), ["approved", "answered", "rejected"]);
+  await page.locator("#nav a[href='#archive']").click();
+  await see(title);
+  await page.locator("#nav a[href='#team']").click();
+  await see("Quill");
+  await page.locator("#goal-list a[href='#goal/" + other.id + "']").click();
+  await button("Add work").click();
+  await page.locator("[name=capability]").fill("research");
+  await page.locator("[name=instruction]").fill("Check the study guide.");
+  await submit("Add work");
+  assert.equal((await api("goals/" + other.id)).items.length, 2);
+  assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie]), [0, 0, ""]);
+  assert.ok(!(await page.content()).includes(admin));
+  await page.reload();
+  await page.locator("#login").waitFor();
+  await login(admin);
+  await see("Check the study guide.");
+  const retryGoal = await api("goals", {
+    title: "Review a stalled draft", priority: 60, kind: "work", coordinator_id: lead.id,
+  });
+  await delegate("writing", "Write one sentence.", "Try the recovery flow.");
+  await refresh();
+  await page.locator("#goal-list a[href='#goal/" + retryGoal.id + "']").click();
+  await button("Approve once").waitFor();
+  const [decision] = (await api("inbox")).decisions;
+  // A second client answers before this page does. The losing click must
+  // only show a conflict, without queuing another copy or silently retrying.
+  await api("decisions/" + decision.id, { action: "approve" });
+  await button("Approve once").click();
+  await page.locator("#alert").getByText("The state has changed.", { exact: false }).waitFor();
+  const abandoned = await claim(writer);
+  await refresh();
+  await button("Retry once").waitFor({ timeout: 12500 });
+  await button("Retry once").click();
+  await page.locator("[name=message]").fill("Verified that the draft was not saved.");
+  await submit("Retry once");
+  const retry = await finish(writer, "Recovered");
+  assert.equal(retry.id, abandoned.id);
+  assert.notEqual(retry.attempt_id, abandoned.attempt_id);
+  const retried = (await api("goals/" + retryGoal.id)).items.filter(i => i.kind === "work");
+  assert.equal(retried.length, 1);
+  assert.equal(retried[0].attempts[0].recovery.action, "retry");
+  await button("Disconnect").click();
+  assert.ok(!(await page.content()).includes("Review a stalled draft"));
+  assert.deepEqual(errors, []);
+  console.log("Verified login, policy, handoffs, decisions, stale approval, lease recovery, safe text, lifecycle, manual work, languages and mobile navigation.");
+}
+
+(async () => {
+  const browser = await chromium.launch({
+    executablePath: process.env.BOTARCH_CHROME, headless: true,
+    args: ["--disable-background-networking"],
+  });
+  try { await exercise(browser); }
+  finally { await browser.close(); }
+})().catch(err => { console.error(err); process.exitCode = 1; });

@@ -23,7 +23,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir "$tmp/src" "$tmp/out"
 cp ./*.go go.mod go.sum "$tmp/src/"
-cp -r migrations "$tmp/src/"
+cp -r migrations assets web "$tmp/src/"
 build_id=$(docker create --memory=640m --cpus=1 --user "$(id -u):$(id -g)" \
     -e HOME=/tmp -e GOPATH=/tmp/gopath -e CGO_ENABLED=0 -e GOMEMLIMIT=380MiB -e GOMAXPROCS=1 \
     -v "$tmp/src:/src:ro" -v "$tmp/out:/out" -w /src golang:1.24-bookworm \

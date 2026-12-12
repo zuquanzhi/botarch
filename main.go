@@ -145,7 +145,10 @@ func (s service) routes() http.Handler {
 		respond(w, 200, g)
 	})
 	m.HandleFunc("POST /v1/items/{id}/renewal", s.renew)
-	return s.authorize(m)
+	if s.admin == "" {
+		return m
+	}
+	return workspace(s.authorize(m))
 }
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, e := strconv.ParseInt(r.PathValue("id"), 10, 64)

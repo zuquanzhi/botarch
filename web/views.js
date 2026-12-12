@@ -1,0 +1,193 @@
+import { el, t, icon, button, link, avatar, date, pill, empty } from "./ui.js";
+import { addWork, closeGoal, editPriority, messageForm } from "./forms.js";
+
+function reviewReason(entry) {
+  if (entry.reason === "Automatic step limit reached") return t("limit");
+  if (entry.reason === "Capability outside the goal allowlist") return t("outside");
+  return t("risk") + " · " + t(entry.proposal.risk);
+}
+
+export function pending(inbox) {
+  return [
+    ...inbox.decisions,
+    ...inbox.stalled.map(entry => ({ ...entry, kind: "stalled" })),
+    ...inbox.unmatched.map(entry => ({ ...entry, kind: "unmatched" })),
+  ];
+}
+
+export function notice(entry, actions, standalone = false) {
+  const { proposal, kind, item_id, goal_id, goal_status } = entry;
+  const capability = proposal?.capability || entry.capability;
+  const instruction = proposal?.instruction || entry.instruction || proposal?.message;
+  const url = "/decisions/" + entry.id;
+  const buttons = el("div", "actions");
+  const card = el("section", "notice",
+    el("div", "row", icon("notice"), el("strong", "", t(kind)),
+      capability ? el("code", "", capability) : null,
+      goal_status === "paused" ? pill("paused") : null),
+    standalone ? link("goal/" + goal_id, entry.title) : null,
+    instruction ? el("p", "pre", instruction) : null);
+  if (kind === "approval") {
+    card.append(el("p", "muted pre", proposal.reason), el("div", "review", reviewReason(entry)));
+    buttons.append(
+      button("approve", () => actions.act(url, { action: "approve" }), "primary", "check"),
+      button("reject", () => messageForm("reject", "feedback", instruction,
+        message => actions.send(url, { action: "reject", message }))));
+  } else if (kind === "question") {
+    buttons.append(button("reply", () => messageForm("reply", "reply", instruction,
+      message => actions.send(url, { action: "answer", message })), "primary", "reply"));
+  } else if (kind === "stalled") {
+    card.append(el("p", "muted", t("stalledHint")));
+    for (const action of ["retry", "skip"]) {
+      buttons.append(button(action, () => messageForm(action, "reason", t("stalledHint") + "\n" + instruction,
+        message => actions.send("/items/" + item_id + "/recovery",
+          { attempt_id: entry.attempt_id, action, message }))));
+    }
+  } else {
+    card.append(el("p", "muted", t("unmatchedHint")));
+  }
+  if (standalone) card.append(link("goal/" + goal_id, t("open") + " →"));
+  else if (goal_status === "active" && buttons.children.length) card.append(buttons);
+  return card;
+}
+
+function botRow(bot) {
+  const status = bot.busy ? "busy" : bot.authenticated ? bot.status : "offline";
+  return el("div", "row bot", avatar(bot),
+    el("div", "grow", el("strong", "", bot.name),
+      el("div", "small muted", bot.capabilities.join(" · "))),
+    pill(status));
+}
+
+export function team(bots) {
+  return el("section", "collection", el("h1", "", t("team")), el("p", "muted", t("teamHelp")),
+    bots.length ? el("div", "panel", bots.map(botRow)) : empty("teamEmpty"));
+}
+
+export function archive(goals) {
+  const closed = goals.filter(goal => goal.status === "closed");
+  return el("section", "collection", el("h1", "", t("archive")),
+    closed.length ? el("div", "panel", closed.map(goal =>
+      link("goal/" + goal.id, el("div", "row bot", icon("archive"), el("strong", "grow", goal.title),
+        el("span", "muted", t("results") + " · " + goal.work_completed))))) : empty("emptyArchive"));
+}
+
+function context(goal, bots, send) {
+  const lead = bots.find(bot => bot.id === goal.coordinator_id);
+  const priority = el("div", "row", String(goal.priority));
+  if (goal.status !== "closed") {
+    const edit = button("priority", () => editPriority(goal, send), "plain edit", "edit");
+    edit.setAttribute("aria-label", t("priority"));
+    edit.replaceChildren(icon("edit"));
+    priority.append(edit);
+  }
+  const facts = el("dl", "",
+    el("dt", "", t("priority")), el("dd", "", priority),
+    el("dt", "", t("lead")), el("dd", "", lead?.name || t("manual")),
+    el("dt", "", t("results")), el("dd", "", String(goal.work_completed)));
+  const panel = el("div", "panel", el("h3", "", t("details")), facts);
+  if (lead) {
+    const quota = goal.auto_limit ? goal.auto_used + " / " + goal.auto_limit : t("reviews");
+    facts.append(el("dt", "", t("quota")), el("dd", "", quota));
+    if (goal.auto_capabilities.length) {
+      panel.append(el("div", "caps", goal.auto_capabilities.map(cap => el("code", "", cap))));
+    }
+  }
+  if (goal.constraints) {
+    panel.append(el("h4", "", t("constraints")), el("p", "pre", goal.constraints));
+  }
+  const involved = new Set(goal.items.flatMap(item => item.attempts.map(attempt => attempt.bot_id)));
+  if (lead) involved.add(lead.id);
+  const members = bots.filter(bot => involved.has(bot.id));
+  return el("div", "context", panel,
+    members.length ? el("div", "panel", el("h3", "", t("participants")), members.map(botRow)) : null,
+    goal.status !== "closed" ? button("close", () => closeGoal(goal, send), "plain close", "archive") : null);
+}
+
+function attemptDetails(item, bots, state) {
+  const details = el("details", "", el("summary", "", t("attempts") + " · " + item.attempts.length));
+  details.dataset.item = item.id;
+  if (item.source_item_id) details.append(el("p", "muted", t("from") + " #" + item.source_item_id));
+  if (item.kind === "coordination") details.append(el("p", "pre", item.instruction));
+  if (item.reason) details.append(el("p", "muted pre", item.reason));
+  for (const a of item.attempts) {
+    const status = a.completed_at ? "completed" : a.id === item.attempts.at(-1).id ? state : "expired";
+    details.append(el("div", "attempt",
+      el("div", "row", "#" + a.id, el("strong", "", bots.get(a.bot_id)?.name), date(a.claimed_at), pill(status)),
+      a.updates.map(update => el("p", "pre", date(update.created_at), "  ", update.message)),
+      a.recovery ? el("p", "pre", t(a.recovery.action) + " · " + a.recovery.message) : null));
+  }
+  return details;
+}
+
+function timelineItem(item, bots, decision) {
+  const bot = bots.get(item.bot_id);
+  const turn = item.kind === "coordination";
+  const result = item.result;
+  const last = item.attempts.at(-1);
+  const state = item.state === "leased" && Date.parse(item.expires_at) <= Date.now() ? "expired" : item.state;
+  const status = decision ? decision.status : turn && result ? result.action : state;
+  const block = el("article", "event",
+    bot ? avatar(bot) : el("span", "avatar", icon("goal")),
+    el("div", "row event-title", el("strong", "", bot?.name || (turn ? t("lead") : item.capability)),
+      bot && !turn ? el("code", "", item.capability) : null, pill(status),
+      date(last?.completed_at || last?.claimed_at || item.created_at)));
+  if (turn && result) {
+    if (result.action === "delegate") {
+      block.append(el("p", "pre", el("code", "", result.capability), "  ", result.instruction),
+        el("p", "muted pre", result.reason));
+    } else {
+      block.append(el("p", "pre", result.message));
+    }
+  } else {
+    block.append(el("p", "pre", item.instruction));
+    if (state === "completed") {
+      block.append(el("pre", "result", typeof result === "string" ? result : JSON.stringify(result, null, 2)));
+    } else if (last?.updates.length) {
+      block.append(el("p", "result pre", last.updates.at(-1).message));
+    }
+  }
+  if (decision?.message) block.append(el("p", "result pre", decision.message));
+  block.append(attemptDetails(item, bots, state));
+  return block;
+}
+
+export function goalView(goal, bots, entries, actions, tab, setTab) {
+  const url = "/goals/" + goal.id;
+  const last = goal.items.at(-1);
+  const buttons = el("div", "actions");
+  if (goal.status !== "closed") {
+    const paused = goal.status === "paused";
+    const key = paused ? "resume" : "pause";
+    buttons.append(button(key, () => actions.act(url, { status: paused ? "active" : "paused" }, "PATCH"), "", key));
+    if (!goal.coordinator_id) {
+      buttons.append(button("addItem", () => addWork(goal, actions.send), "primary", "plus"));
+    } else if (!paused && last?.kind === "coordination" && last.result?.action === "report") {
+      buttons.append(button("follow", () => messageForm("follow", "message", last.result.message,
+        message => actions.send(url + "/messages", { report_id: last.id, message })), "primary", "reply"));
+    }
+  }
+  const header = el("div", "heading",
+    el("div", "grow", el("div", "row eyebrow", t(goal.kind), " / ", "#" + goal.id, pill(goal.status)),
+      el("h1", "", goal.title)), buttons);
+  const tabs = el("div", "tabs");
+  for (const key of ["activity", "results"]) {
+    const node = button(key, () => setTab(key), "plain", key);
+    node.setAttribute("aria-pressed", key === tab);
+    if (key === "results") node.append(el("span", "count", String(goal.work_completed)));
+    tabs.append(node);
+  }
+  const mine = entries.filter(entry => entry.goal_id === goal.id);
+  const waiting = new Set(mine.filter(entry => entry.proposal).map(entry => entry.item_id));
+  const items = goal.items.filter(item => tab === "results" ?
+    item.kind === "work" && item.state === "completed" : !waiting.has(item.id));
+  const botByID = new Map(bots.map(bot => [bot.id, bot]));
+  const decisions = new Map(goal.decisions.map(d => [d.item_id, d]));
+  const events = items.reverse().map(item => timelineItem(item, botByID, decisions.get(item.id)));
+  const feed = el("div", "feed",
+    goal.status === "paused" ? el("p", "banner", t("pauseHelp")) : null,
+    mine.map(entry => notice(entry, actions)), tabs,
+    events.length ? el("div", "timeline", events) :
+      el("p", "muted", t(tab === "activity" ? "noActivity" : "noResults")));
+  return el("section", "", header, el("div", "columns", feed, context(goal, bots, actions.send)));
+}
