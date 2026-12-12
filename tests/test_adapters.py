@@ -125,6 +125,22 @@ class BridgeTests(unittest.TestCase):
 
 
 class OperatorTests(unittest.TestCase):
+    def test_invalid_bearer_is_never_echoed_by_http_client(self):
+        with self.assertRaisesRegex(ValueError, "^invalid bearer credential$"):
+            botarch.Client(botarch.DEFAULT_URL, "fixture-private-token\n")
+
+    def test_missing_poll_exits_chat_with_a_recovery_hint(self):
+        client = Mock()
+        client.get.side_effect = [
+            dict(items=[], decisions=[], status="active", coordinator_id=1),
+            dict(stalled=[], decisions=[], unmatched=[],
+                 waiting=[dict(goal_id=1, item_id=2, waiting_since="earlier", capability="writing")]),
+        ]
+        with redirect_stdout(io.StringIO()) as out:
+            botarch.chat(client, 1)
+        self.assertIn("No recent poll for writing", out.getvalue())
+        client.call.assert_not_called()
+
     def test_explicit_decision_and_detach(self):
         client = Mock()
         proposal = {"action": "delegate", "capability": "writing", "instruction": "Draft", "reason": "Intro",

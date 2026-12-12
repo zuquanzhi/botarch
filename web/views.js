@@ -11,6 +11,7 @@ export function pending(inbox) {
   return [
     ...inbox.decisions,
     ...inbox.stalled.map(entry => ({ ...entry, kind: "stalled" })),
+    ...(inbox.waiting || []).map(entry => ({ ...entry, kind: "waiting" })),
     ...inbox.unmatched.map(entry => ({ ...entry, kind: "unmatched" })),
   ];
 }
@@ -43,6 +44,8 @@ export function notice(entry, actions, standalone = false) {
         message => actions.send("/items/" + item_id + "/recovery",
           { attempt_id: entry.attempt_id, action, message }))));
     }
+  } else if (kind === "waiting") {
+    card.append(el("p", "muted", t("waitingHint")), date(entry.waiting_since));
   } else {
     card.append(el("p", "muted", t("unmatchedHint")));
   }
@@ -51,17 +54,19 @@ export function notice(entry, actions, standalone = false) {
   return card;
 }
 
-function botRow(bot) {
-  const status = bot.busy ? "busy" : bot.authenticated ? bot.status : "offline";
+function botRow(bot, detailed = false) {
+  const status = bot.busy ? "busy" : !bot.authenticated || bot.status !== "ready" ?
+    "offline" : bot.recent ? "polling" : "quiet";
   return el("div", "row bot", avatar(bot),
     el("div", "grow", el("strong", "", bot.name),
-      el("div", "small muted", bot.capabilities.join(" · "))),
+      el("div", "small muted", bot.capabilities.join(" · ")),
+      detailed && bot.last_poll_at ? el("div", "small muted", t("lastPoll") + " · ", date(bot.last_poll_at)) : null),
     pill(status));
 }
 
 export function team(bots) {
   return el("section", "collection", el("h1", "", t("team")), el("p", "muted", t("teamHelp")),
-    bots.length ? el("div", "panel", bots.map(botRow)) : empty("teamEmpty"));
+    bots.length ? el("div", "panel", bots.map(bot => botRow(bot, true))) : empty("teamEmpty"));
 }
 
 export function archive(goals) {
@@ -100,7 +105,7 @@ function context(goal, bots, send) {
   if (lead) involved.add(lead.id);
   const members = bots.filter(bot => involved.has(bot.id));
   return el("div", "context", panel,
-    members.length ? el("div", "panel", el("h3", "", t("participants")), members.map(botRow)) : null,
+    members.length ? el("div", "panel", el("h3", "", t("participants")), members.map(bot => botRow(bot))) : null,
     goal.status !== "closed" ? button("close", () => closeGoal(goal, send), "plain close", "archive") : null);
 }
 

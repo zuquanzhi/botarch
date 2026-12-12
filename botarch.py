@@ -52,6 +52,8 @@ class Client:
     """Small synchronous client. Never proxy or redirect a workspace bearer."""
     def __init__(self, base, token=None):
         self.origin = local_origin(base)
+        if token and (not token.isascii() or not token.isprintable()):
+            raise ValueError("invalid bearer credential")
         self.token = token
 
     def call(self, path, body=None, status=200, method="POST"):
@@ -101,7 +103,8 @@ def show(data, command):
     elif command == "bots":
         for bot in data:
             status = "busy" if bot["busy"] else bot["status"]
-            print(safe(f"#{bot['id']} {bot['name']} [{status}] {', '.join(bot['capabilities'])}"))
+            poll = bot.get("last_poll_at") or "none"
+            print(safe(f"#{bot['id']} {bot['name']} [{status}] {', '.join(bot['capabilities'])} · last poll {poll}"))
     elif command == "show":
         print(safe(f"#{data['id']} {data['title']} [{data['status']}]"))
         if data["constraints"]:
@@ -124,6 +127,9 @@ def show(data, command):
                        f"#{i['attempt_id']} — check for effects before retrying. {i['instruction']}"))
         for i in data["unmatched"]:
             print(safe(f"Goal #{i['goal_id']} · item #{i['item_id']} needs a ready bot for {i['capability']}"))
+        for i in data.get("waiting", []):
+            print(safe(f"Goal #{i['goal_id']} · item #{i['item_id']} waiting since {i['waiting_since']}. "
+                       f"No recent poll for {i['capability']}. Check workers and backoff."))
         if not any(data.values()):
             print("No pending decisions or blocked work.")
     else:
@@ -183,7 +189,7 @@ def chat(client, goal_id):
         else:
             inbox = client.get("inbox")
             blocked = {k: [x for x in v if x["goal_id"] == goal_id] for k, v in inbox.items()}
-            if blocked["stalled"] or blocked["unmatched"]:
+            if blocked["stalled"] or blocked["unmatched"] or blocked.get("waiting"):
                 show(blocked, "inbox")
                 return
             time.sleep(1)

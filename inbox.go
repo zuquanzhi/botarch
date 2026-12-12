@@ -11,6 +11,8 @@ import (
 const botsSQL = `SELECT coalesce(jsonb_agg(jsonb_build_object(
     'id',b.id,'name',b.name,'status',b.status,'capabilities',b.capabilities,
     'authenticated',b.credential_hash IS NOT NULL,
+    'last_poll_at',b.last_poll_at,
+    'recent',coalesce(b.last_poll_at>=statement_timestamp()-interval '2 minutes',false),
     'busy',EXISTS(SELECT FROM items i WHERE i.bot_id=b.id AND i.state='leased' AND i.expires_at>statement_timestamp()))
     ORDER BY b.id),'[]'::jsonb) FROM bots b`
 
@@ -25,7 +27,23 @@ FROM (SELECT g.id,g.title,g.kind,g.priority,g.status,g.coordinator_id,g.auto_lim
 
 // Exhausted leases appear on demand, including after a service restart.
 // No periodic sweeper needs permission to advance an approval.
-const inboxSQL = `SELECT jsonb_build_object(
+const inboxSQL = `WITH available AS (
+    SELECT g.id AS goal_id,g.title,i.id AS item_id,i.capability,
+        coalesce(i.expires_at,i.created_at) AS waiting_since,
+        candidates.count,candidates.active
+    FROM items i JOIN goals g ON g.id=i.goal_id
+    CROSS JOIN LATERAL (
+        SELECT count(*) AS count,bool_or(
+            coalesce(b.last_poll_at>=statement_timestamp()-interval '2 minutes',false)
+            OR EXISTS(SELECT FROM items live WHERE live.bot_id=b.id AND live.state='leased'
+                AND live.expires_at>statement_timestamp())
+        ) AS active FROM bots b
+        WHERE b.status='ready' AND i.capability=ANY(b.capabilities)
+          AND (i.kind='work' OR b.id=g.coordinator_id) AND (NOT $1 OR b.credential_hash IS NOT NULL)
+    ) candidates
+    WHERE g.status='active' AND (i.state='queued' OR (i.state='leased' AND i.expires_at<=statement_timestamp()))
+        AND (i.max_attempts IS NULL OR i.max_attempts>(SELECT count(*) FROM attempts WHERE item_id=i.id))
+) SELECT jsonb_build_object(
     'decisions',coalesce((SELECT jsonb_agg(to_jsonb(d)||jsonb_build_object(
         'goal_id',g.id,'title',g.title,'goal_status',g.status,'proposal',i.result) ORDER BY d.id)
         FROM decisions d JOIN items i ON i.id=d.item_id JOIN goals g ON g.id=i.goal_id
@@ -36,14 +54,11 @@ const inboxSQL = `SELECT jsonb_build_object(
         FROM items i JOIN goals g ON g.id=i.goal_id
         CROSS JOIN LATERAL (SELECT count(*) AS n,max(id) AS latest FROM attempts WHERE item_id=i.id) a
         WHERE i.state='leased' AND i.expires_at<=statement_timestamp() AND a.n>=i.max_attempts),'[]'::jsonb),
-    'unmatched',coalesce((SELECT jsonb_agg(jsonb_build_object(
-        'goal_id',g.id,'title',g.title,'item_id',i.id,'capability',i.capability) ORDER BY i.id)
-        FROM items i JOIN goals g ON g.id=i.goal_id
-        WHERE g.status='active' AND (i.state='queued' OR (i.state='leased' AND i.expires_at<=statement_timestamp()))
-        AND (i.max_attempts IS NULL OR i.max_attempts>(SELECT count(*) FROM attempts WHERE item_id=i.id))
-        AND NOT EXISTS (SELECT FROM bots b WHERE b.status='ready' AND i.capability=ANY(b.capabilities)
-            AND (i.kind='work' OR b.id=g.coordinator_id) AND (NOT $1 OR b.credential_hash IS NOT NULL))
-    ),'[]'::jsonb))`
+    'unmatched',coalesce((SELECT jsonb_agg(to_jsonb(a)-'count'-'active'-'waiting_since' ORDER BY item_id)
+        FROM available a WHERE a.count=0),'[]'::jsonb),
+    'waiting',coalesce((SELECT jsonb_agg(to_jsonb(a)-'count'-'active' ORDER BY item_id)
+        FROM available a WHERE a.count>0 AND NOT a.active
+        AND a.waiting_since<=statement_timestamp()-interval '2 minutes'),'[]'::jsonb))`
 
 func (s service) list(query string, args ...any) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

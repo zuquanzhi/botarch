@@ -185,7 +185,7 @@ main { max-width: 1340px; margin: 0 auto; padding: 36px 4% 72px; }
 }
 code { font-family: ui-monospace, "Cascadia Code", monospace; background: #edf3ff; color: #275da6; }
 .pill { border-radius: 20px; }
-.pill.active, .pill.completed, .pill.approved, .pill.ready { background: #e3f8f0; color: #08684e; }
+.pill.active, .pill.completed, .pill.approved, .pill.polling { background: #e3f8f0; color: #08684e; }
 .pill.busy, .pill.leased, .pill.report, .pill.delegate { background: #e9f1ff; color: #1d5ab2; }
 .pill.rejected, .pill.expired, .pill.ask { background: #ffeceb; color: #9c3430; }
 .notice, .panel, .banner {

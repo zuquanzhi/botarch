@@ -70,14 +70,27 @@ const briefSQL = `SELECT $2::jsonb || jsonb_build_object('context',jsonb_build_o
 func (s service) claim(ctx context.Context, botID int64) (json.RawMessage, error) {
 	var job json.RawMessage
 	err := s.withBotLock(ctx, botID, func(tx *sql.Tx) error {
+		// A 204 is a successful poll. Commit this throttled observation even
+		// when idle. It is advisory and never gates a grant or extension.
+		if _, err := tx.ExecContext(ctx, `UPDATE bots SET last_poll_at=statement_timestamp()
+            WHERE id=$1 AND status='ready'
+              AND (last_poll_at IS NULL OR last_poll_at<statement_timestamp()-interval '15 seconds')`, botID); err != nil {
+			return err
+		}
 		var goalID int64
 		var kind string
 		err := tx.QueryRowContext(ctx, claimSQL, botID, s.lease.Milliseconds()).Scan(&goalID, &kind, &job)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
 		if err != nil || kind != "coordination" {
 			return err
 		}
 		return tx.QueryRowContext(ctx, briefSQL, goalID, string(job), s.admin != "").Scan(&job)
 	})
+	if err == nil && job == nil {
+		return nil, sql.ErrNoRows
+	}
 	return job, err
 }
 

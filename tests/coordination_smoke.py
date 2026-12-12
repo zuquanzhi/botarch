@@ -65,7 +65,7 @@ call("me", admin, method="GET", status=403)
 assert call("me", key, method="GET") == dict(id=lead["id"], name="lead", capabilities=["coordinate"], status="ready")
 for route in ("bots", "goals", "inbox"):
     call(route, key, method="GET", status=403)
-assert get("inbox") == {"decisions": [], "stalled": [], "unmatched": []}
+assert get("inbox") == {"decisions": [], "stalled": [], "unmatched": [], "waiting": []}
 assert all("credential_hash" not in row and "bot_token" not in row for row in get("bots"))
 
 spec = dict(kind="work", title="Help new readers", constraints="Use synthetic data only",
