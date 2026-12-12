@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -25,7 +26,7 @@ func TestValidation(t *testing.T) {
 		}
 	}
 }
-func testDB(t *testing.T) *sql.DB {
+func testDatabaseURL(t *testing.T) string {
 	t.Helper()
 	dsn := os.Getenv("BOTARCH_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -44,11 +45,20 @@ func testDB(t *testing.T) *sql.DB {
 	if _, e = admin.Exec("CREATE SCHEMA " + schema); e != nil {
 		t.Fatal(e)
 	}
-	t.Cleanup(func() { admin.Exec("DROP SCHEMA " + schema + " CASCADE") })
+	t.Cleanup(func() {
+		if _, err := admin.Exec("DROP SCHEMA " + schema + " CASCADE"); err != nil {
+			t.Error(err)
+		}
+	})
 	q := u.Query()
 	q.Set("search_path", schema)
 	u.RawQuery = q.Encode()
-	db, e := sql.Open("postgres", u.String())
+	return u.String()
+}
+
+func testDB(t *testing.T) *sql.DB {
+	t.Helper()
+	db, e := sql.Open("postgres", testDatabaseURL(t))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -64,11 +74,55 @@ func TestSchedulerHTTP(t *testing.T) {
 	}
 	server := httptest.NewServer(service{db: db, lease: time.Second}.routes())
 	defer server.Close()
-	out, e := exec.Command("python3", "demo.py", server.URL).CombinedOutput()
+	out, e := exec.Command("python3", "-B", "demo.py", server.URL).CombinedOutput()
 	if e != nil {
 		t.Fatalf("%v: %s", e, out)
 	}
 	t.Log(string(out))
+}
+
+// Run the API in two successive processes. Only the isolated PostgreSQL
+// schema and an expected snapshot of the public goal responses survive.
+func TestAuthenticatedDemo(t *testing.T) {
+	if phase := os.Getenv("BOTARCH_DEMO_PHASE"); phase != "" {
+		if (phase != "--record" && phase != "--verify") || os.Getenv("BOTARCH_DEMO_DATABASE_URL") == "" || len(os.Getenv("BOTARCH_ADMIN_TOKEN")) < 32 {
+			t.Fatal("invalid demo subprocess configuration")
+		}
+		db, err := sql.Open("postgres", os.Getenv("BOTARCH_DEMO_DATABASE_URL"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if err := migrate(context.Background(), db); err != nil {
+			t.Fatal(err)
+		}
+		s := service{db: db, lease: 2 * time.Second, admin: os.Getenv("BOTARCH_ADMIN_TOKEN")}
+		server := httptest.NewServer(s.routes())
+		defer server.Close()
+		cmd := exec.Command("python3", "-B", "demo.py", server.URL, "--auth", phase, os.Getenv("BOTARCH_DEMO_SNAPSHOT"))
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		t.Log(string(out))
+		return
+	}
+	dsn := testDatabaseURL(t)
+	snapshot := filepath.Join(t.TempDir(), "progress.json")
+	var secret [32]byte
+	if _, err := rand.Read(secret[:]); err != nil {
+		t.Fatal(err)
+	}
+	for _, phase := range []string{"--record", "--verify"} {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestAuthenticatedDemo$", "-test.v")
+		cmd.Env = append(os.Environ(), "BOTARCH_DEMO_PHASE="+phase, "BOTARCH_DEMO_DATABASE_URL="+dsn,
+			"BOTARCH_DEMO_SNAPSHOT="+snapshot, "BOTARCH_ADMIN_TOKEN="+hex.EncodeToString(secret[:]))
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		t.Log(string(out))
+	}
 }
 
 func TestAuthenticatedUpgrade(t *testing.T) {
@@ -88,14 +142,27 @@ func TestAuthenticatedUpgrade(t *testing.T) {
 	if e = db.QueryRow("SELECT EXISTS(SELECT FROM attempts JOIN bots ON bots.id=attempts.bot_id WHERE credential_hash IS NULL AND item_id=1)").Scan(&preserved); e != nil || !preserved {
 		t.Fatal("legacy claim lost", e)
 	}
+	runWorkerSmoke(t, db, "tests/auth_smoke.py", time.Second)
+}
+
+func TestOfflineProvider(t *testing.T) {
+	db := testDB(t)
+	if err := migrate(context.Background(), db); err != nil {
+		t.Fatal(err)
+	}
+	runWorkerSmoke(t, db, "tests/provider_smoke.py", 10*time.Second)
+}
+
+func runWorkerSmoke(t *testing.T, db *sql.DB, script string, lease time.Duration) {
+	t.Helper()
 	var secret [32]byte
-	if _, e = rand.Read(secret[:]); e != nil {
+	if _, e := rand.Read(secret[:]); e != nil {
 		t.Fatal(e)
 	}
 	admin := hex.EncodeToString(secret[:])
-	server := httptest.NewServer(service{db: db, lease: time.Second, admin: admin}.routes())
+	server := httptest.NewServer(service{db: db, lease: lease, admin: admin}.routes())
 	defer server.Close()
-	cmd := exec.Command("python3", "tests/auth_smoke.py", server.URL)
+	cmd := exec.Command("python3", "-B", script, server.URL)
 	cmd.Env = append(os.Environ(), "BOTARCH_ADMIN_TOKEN="+admin)
 	out, e := cmd.CombinedOutput()
 	if e != nil {

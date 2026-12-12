@@ -4,35 +4,31 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
-BotArch 是一个可自托管的调度器。开发者通过 HTTP 创建目标、添加待办事项，机器人按能力领取任务。目标、每次领取记录和最终结果都保存在 PostgreSQL 中，服务重启后可以接着做。目前提供 Go 本地开发原型，演示使用单个可信工作区和模拟机器人。
+BotArch 是自托管的多 Bot 调度器。一个长期目标可以由不同 Bot 接力，一个 Bot 也可以服务多个目标。Go 服务按能力、优先级和空闲槽位分配工作，PostgreSQL 保存目标、结果和每次领取记录。完成一个步骤后，目标仍然有效。
 
-## 一次任务交接
+## 运行鉴权演示
 
-| 演示示意 | 工作目标 · 优先级 10 | 生活目标 · 优先级 1 |
+在仓库根目录执行以下命令。需要 Bash、Go 1.22+、Python 3.11+（`python3`）和 Docker。已有本地 PostgreSQL 16 时，可以设置 `BOTARCH_TEST_DATABASE_URL` 跳过 Docker。测试账号需要建 schema 的权限。
+
+```sh
+bash scripts/demo.sh
+```
+
+默认启动仅绑定回环地址的一次性 PostgreSQL 16。每次运行都使用独立 schema、随机管理凭据和两个不同的 Bot 凭据，结束时清理。演示只用合成数据，不调用模型或线上账号。测试租约为 2 秒，正常服务默认为 30 秒。
+
+| 顺序 | 工作目标 · 提高项目采用率（优先级 10） | 生活目标 · 每周阅读（优先级 1） |
 |---|---|---|
-| A 和 B 都能写摘要 | A 先领取工作任务 | B 随后领取生活任务 |
-| C 只会绘图 | 没有 C 能接的任务 | B 提交摘要 |
-| A 中途离线 | 30 秒后租约到期，B 接手 | 目标继续保留 |
+| 先建生活目标，再建工作目标 | A 先领取反馈研究 | A 已满，B 领取并完成书单研究 |
+| A 中断续租 | B 接管，A 用旧令牌写回得到 `409` | 研究结果保留 |
+| 协调者按预设规则追加工作 | 只有 A 能根据研究结果撰写入门说明 | A 完成写作后领取阅读时间研究 |
+| 重启服务后通过 API 复核 | 目标仍为 `active`，2 项结果、3 次领取 | 目标仍为 `active`，2 项结果、2 次领取 |
 
-此时 A 用旧令牌提交会收到 `409`。B 提交成功后，可以查到摘要和两次领取记录。工作目标仍然有效，还能继续添加任务。
+当两项工作都能交给 A 时，同一身份的两次并发领取只成功一次。每个 Bot 默认只有一个有效租约。过期任务可能重做，数据库能拒绝旧令牌，外部动作仍需自行保证幂等。
 
-## 在本机运行
+## 协作边界
 
-在仓库根目录执行以下命令。需要 Go 1.22+、Docker（用于启动 PostgreSQL 16）和 Python 3.11+。`BOTARCH_MODE=dev` 会在 `127.0.0.1:8080` 开启无认证 HTTP 服务，本机客户端可以任意机器人的身份提交请求。
+长期目标是让你通过一个总 Bot 说明想达成的结果。总 Bot 跟进进度、提出下一步，调度器把工作分给合适的研究、编程、写作或生活助手。涉及方向、预算、权限或不可逆操作时，由你决定。
 
-```sh
-docker run -d --name botarch-dev -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD=localdev -e POSTGRES_DB=botarch postgres:16
-until docker exec botarch-dev pg_isready -U postgres -d botarch; do sleep 1; done
-export DATABASE_URL='postgres://postgres:localdev@127.0.0.1:5432/botarch?sslmode=disable'
-BOTARCH_MODE=dev go run .
-```
+演示中的协调者用管理接口读取结果，把来源编号和必要信息写进下一项指令。两条接续规则由人预先编写。实际使用时仍需人工或可信客户端定义目标、能力和下一步。自动规划、跨平台对话和预算审批尚未实现。Hermes 仅完成模拟 CLI 验证。
 
-保持服务运行，在同一目录打开第二个终端。每次演示请使用全新的数据库，任务交接需要等约 30 秒。
-
-```sh
-python3 demo.py
-```
-
-[HTTP API、已有数据库的接入方式与测试（英文）](docs/api.md) · [演示脚本](demo.py)
-
-**后续计划**包括身份认证、Hermes、Muse 和 Dot 的适配器，以及暂停或结束目标的操作。
+[HTTP API 与测试](docs/api.md) · [鉴权与本地执行器](docs/runner.md) · [演示代码](demo.py) · [Hermes 验收说明](docs/hermes-smoke.md)

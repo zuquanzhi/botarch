@@ -4,35 +4,31 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
-For developers coordinating specialist workers across work and life. Post a goal and its next actionable item over HTTP. PostgreSQL keeps the goal, results and claim history across process restarts. The current Go prototype runs in one trusted local workspace with simulated bots.
+BotArch lets specialist bots share long-running goals in one trusted workspace. A bot can serve several goals and several bots can contribute to one goal. The Go HTTP service assigns work by capability, priority and available capacity. PostgreSQL keeps results and claim history. Finishing a step leaves the goal active.
 
-## One handoff, two active goals
+## Run the authenticated demo
 
-| Demo sequence (schematic) | Work · priority 10 | Life · priority 1 |
+From the repository root, use Bash, Go 1.22+, Python 3.11+ (`python3`) and Docker. To use an existing local PostgreSQL 16 instance instead of Docker, set `BOTARCH_TEST_DATABASE_URL` to a test database URL with permission to create schemas.
+
+```sh
+bash scripts/demo.sh
+```
+
+By default the script starts a disposable PostgreSQL 16 container bound to loopback. Each run creates an isolated schema, a random admin credential and two worker credentials. It cleans up on exit. No external accounts or models are involved. The demo uses a two-second lease. The service default stays at 30 seconds.
+
+| Sequence | Work · improve project adoption (priority 10) | Life · plan weekly reading (priority 1) |
 |---|---|---|
-| A and B can summarize | A claims first | B claims next |
-| C can draw | No matching item for C | B submits its summary |
-| A disappears | After 30 seconds B reclaims A’s item | Goal stays active |
+| Create Life first, then Work | A claims feedback research first | A is busy, B completes reading research |
+| A stops renewing | B takes over, A’s stale submission gets `409` | Result persists |
+| Coordinator adds follow-ups | Only A can draft a setup note from the finding | After writing, A researches a reading slot |
+| Read back after API restart | Active, two results, three attempts | Active, two results, two attempts |
 
-A’s old lease token now returns `409`. B’s submission records the result and both attempts. The work goal stays active for its next item.
+With two eligible steps, concurrent requests from A get one lease. Each bot has one live slot. Expired work can repeat. Database fencing rejects stale writes. External effects need their own idempotency controls.
 
-## Run the demo locally
+## Coordination today
 
-From the repository root, use Go 1.22+, Docker for PostgreSQL 16, and Python 3.11+. `BOTARCH_MODE=dev` enables unauthenticated HTTP on `127.0.0.1:8080`. Any local client can act as any bot.
+The aim is to give one coordinator a desired outcome. It would track progress and propose steps for specialist bots to research, code, write or plan daily tasks. You would decide changes in direction, spending, permission increases and irreversible actions.
 
-```sh
-docker run -d --name botarch-dev -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD=localdev -e POSTGRES_DB=botarch postgres:16
-until docker exec botarch-dev pg_isready -U postgres -d botarch; do sleep 1; done
-export DATABASE_URL='postgres://postgres:localdev@127.0.0.1:5432/botarch?sslmode=disable'
-BOTARCH_MODE=dev go run .
-```
+The demo coordinator uses the admin API to read a result and pass the source item ID and a relevant finding to the next worker. An operator wrote both rules. Real goals, capabilities and next steps still need a person or a trusted client. Autonomous planning, cross-platform chat and budget approvals are future work. Hermes has been exercised with a simulated CLI only.
 
-With the service running, open another terminal in the same directory. Use a fresh database for each demo. Allow about 30 seconds for the lease handoff.
-
-```sh
-python3 demo.py
-```
-
-[HTTP API, existing database setup and tests](docs/api.md) · [Demo source](demo.py)
-
-**Roadmap.** Authentication, adapters for Hermes, Muse and Dot, and controls for pausing or closing goals are planned.
+[HTTP API and tests](docs/api.md) · [Authenticated local workers](docs/runner.md) · [Demo source](demo.py) · [Hermes smoke guide](docs/hermes-smoke.md)

@@ -5,8 +5,9 @@ import (
 	"database/sql"
 	_ "embed"
 	"encoding/json"
-	"github.com/lib/pq"
 	"time"
+
+	"github.com/lib/pq"
 )
 
 //go:embed migrations/001.sql
@@ -14,6 +15,9 @@ var initial string
 
 //go:embed migrations/002.sql
 var credentials string
+
+//go:embed migrations/003.sql
+var capacityIndex string
 
 func migrate(ctx context.Context, db *sql.DB) error {
 	tx, e := db.BeginTx(ctx, nil)
@@ -29,7 +33,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if e != nil {
 		return e
 	}
-	for i, statement := range []string{initial, credentials} {
+	for i, statement := range []string{initial, credentials, capacityIndex} {
 		var applied bool
 		e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM botarch_versions WHERE version=$1)", i+1).Scan(&applied)
 		if e != nil {
@@ -72,9 +76,28 @@ type Completion struct {
 	Result json.RawMessage `json:"result"`
 }
 
+// Serialize grants and extensions per bot. The lease check must run in a
+// separate READ COMMITTED statement after the lock, so it sees the previous
+// holder's commit even when this transaction started before that commit.
+func (s service) withBotLock(ctx context.Context, id int64, fn func(*sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := tx.QueryRowContext(ctx, "SELECT id FROM bots WHERE id=$1 FOR NO KEY UPDATE", id).Scan(&id); err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 const claimSQL = `WITH candidate AS (
  SELECT i.id FROM items i JOIN goals g ON g.id=i.goal_id JOIN bots b ON b.id=$1
  WHERE b.status='ready' AND g.status='active' AND i.capability=ANY(b.capabilities)
+ AND NOT EXISTS (SELECT FROM items WHERE bot_id=$1 AND state='leased' AND expires_at>statement_timestamp())
  AND (i.state='queued' OR (i.state='leased' AND i.expires_at<=clock_timestamp()))
  ORDER BY g.priority DESC,i.id FOR UPDATE OF i SKIP LOCKED LIMIT 1
 ), claimed AS (

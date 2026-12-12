@@ -102,7 +102,9 @@ func (s service) renew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var until time.Time
-	e := s.db.QueryRowContext(r.Context(), renewSQL, id, c.BotID, c.Token, s.lease.Milliseconds()).Scan(&until)
+	e := s.withBotLock(r.Context(), c.BotID, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(r.Context(), renewSQL, id, c.BotID, c.Token, s.lease.Milliseconds()).Scan(&until)
+	})
 	if errors.Is(e, sql.ErrNoRows) {
 		w.WriteHeader(409)
 		return

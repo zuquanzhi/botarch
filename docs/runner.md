@@ -46,6 +46,8 @@ For the Hermes CLI adapter select `--mode hermes --executable /absolute/path/to/
 
 ## Lease protocol
 
+Each registered identity can hold one live lease across all goals. Multiple processes sharing a worker credential share that slot. A claim returns 204 while the bot is busy or no matching work is available. Another ready bot with a matching capability can claim other work. The default lease is 30 seconds.
+
 POST to `/v1/items/{id}/renewal` with the worker bearer and the same `bot_id` and `lease_token` returned or used at claim time. A successful reply contains the database's new `expires_at`. The token stays fixed until reclaim. Wrong or expired leases return 409; conflicting authenticated identities return 403. The runner renews after roughly a third of the remaining lease, abandons output on renewal failure, and submits only against its current lease. Completion updates the item and the original attempt while leaving the goal active.
 
 Run `BOTARCH_TEST_DATABASE_URL="$DATABASE_URL" go test -v ./...` for synthetic HTTP tests including migration from version 1, cross-bot denial, expiry, renewal and the runner. The test database role needs permission to create schemas.

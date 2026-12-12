@@ -6,9 +6,9 @@ import sys
 import tempfile
 import time
 from datetime import datetime
+from http.client import HTTPConnection
 from pathlib import Path
-from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
 
 url = sys.argv[1]
 admin = os.environ["BOTARCH_ADMIN_TOKEN"]
@@ -16,16 +16,17 @@ def call(path, key, status=200, body=None, method="POST"):
     headers = {"Content-Type": "application/json"}
     if key:
         headers["Authorization"] = "Bearer " + key
-    req = Request(url + "/v1/" + path, method=method, headers=headers,
-                  data=None if body is None else json.dumps(body).encode())
+    # Keep the connection open until the response is read, including when
+    # authorization rejects a request before the server consumes its body.
+    conn = HTTPConnection(urlsplit(url).netloc, timeout=3)
     try:
-        response = urlopen(req, timeout=3)
-    except HTTPError as exc:
-        response = exc
-    with response:
-        assert response.status == status, (path, response.status, status)
-        data = response.read()
-        return json.loads(data) if data else None
+        conn.request(method, "/v1/" + path, None if body is None else json.dumps(body).encode(), headers)
+        with conn.getresponse() as response:
+            assert response.status == status, (path, response.status, status)
+            data = response.read()
+            return json.loads(data) if data else None
+    finally:
+        conn.close()
 
 bot = dict(name="one", capabilities=["summary"], status="ready")
 call("bots", None, 401, bot)

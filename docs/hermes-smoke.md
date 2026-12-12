@@ -1,5 +1,7 @@
 # 在 Ubuntu 上做一次 Hermes 验收
 
+**验收状态**　已通过本地 PostgreSQL 和模拟 CLI 验收。真实 Hermes 推理尚未验证通过。此前广州主机的冷启动停在依赖安装阶段，超时原因尚未确认。下面的成功输出仅作验收标准。只验证调度和接管可运行 [离线演示](../README.zh-CN.md)，无需模型密钥。
+
 在 BotArch 工作副本根目录运行。需要 Bash、Python 3.11+、可用的本机 Docker Engine、当前用户运行 Docker 的权限，以及现有 Hermes CLI（核对版本 `4d40213`）。无需安装 Go。Docker 需要空间拉取 Go 和 PostgreSQL 镜像，构建器需要下载 go.mod 声明的模块。真实推理需要能从主机访问 DeepSeek 官方接口、有余额且可使用 `deepseek-flash` 的独立测试密钥。可单独创建、限额，验收后撤销。请勿使用日常 Hermes 账号的密钥。
 
 ```sh

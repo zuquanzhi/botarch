@@ -109,7 +109,9 @@ func (s service) routes() http.Handler {
 			return
 		}
 		var claim json.RawMessage
-		e := s.db.QueryRowContext(r.Context(), claimSQL, id, s.lease.Milliseconds()).Scan(&claim)
+		e := s.withBotLock(r.Context(), id, func(tx *sql.Tx) error {
+			return tx.QueryRowContext(r.Context(), claimSQL, id, s.lease.Milliseconds()).Scan(&claim)
+		})
 		if errors.Is(e, sql.ErrNoRows) {
 			w.WriteHeader(204)
 			return
