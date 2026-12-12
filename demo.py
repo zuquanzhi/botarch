@@ -1,6 +1,5 @@
 """Exercise the scheduler against a fresh local workspace. See docs/api.md."""
 import argparse
-import ipaddress
 import json
 import os
 import time
@@ -8,34 +7,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from threading import Barrier
-from urllib.error import HTTPError
-from urllib.parse import urlsplit
-from urllib.request import ProxyHandler, Request, build_opener
 
-from runner import NoRedirect
-
-
-class Client:
-    def __init__(self, base, token=None):
-        self.base = base + "/v1/"
-        self.token = token
-
-    def call(self, path, body=None, status=200, method="POST"):
-        headers = {"Content-Type": "application/json"}
-        if self.token:
-            headers["Authorization"] = "Bearer " + self.token
-        data = json.dumps(body).encode() if body is not None else None
-        req = Request(self.base + path, data, headers, method=method)
-        try:
-            response = build_opener(ProxyHandler({}), NoRedirect()).open(req, timeout=5)
-        except HTTPError as error:
-            response = error
-        with response:
-            payload = response.read()
-            allowed = (status,) if isinstance(status, int) else status
-            if response.status not in allowed:
-                raise AssertionError((path, response.status, status))
-            return json.loads(payload) if payload else None
+from botarch import Client
 
 
 class Coordinator(Client):
@@ -171,10 +144,6 @@ def main():
     snapshots.add_argument("--record", type=Path)
     snapshots.add_argument("--verify", type=Path)
     args = parser.parse_args()
-    url = urlsplit(args.url)
-    if (url.scheme != "http" or url.username is not None or url.path or url.query or url.fragment
-            or not ipaddress.ip_address(url.hostname).is_loopback):
-        parser.error("expected a loopback HTTP origin")
     if not __debug__:
         parser.error("run without Python optimization so all checks execute")
     if args.auth and not os.environ.get("BOTARCH_ADMIN_TOKEN"):

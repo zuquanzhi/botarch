@@ -1,0 +1,12 @@
+# Local credentials and runtime output
+.botarch/
+*.bot.json
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+/botarch
+/botarch.exe
+*.test
+coverage.out

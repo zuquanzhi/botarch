@@ -81,9 +81,18 @@ func TestSchedulerHTTP(t *testing.T) {
 	t.Log(string(out))
 }
 
-// Run the API in two successive processes. Only the isolated PostgreSQL
-// schema and an expected snapshot of the public goal responses survive.
 func TestAuthenticatedDemo(t *testing.T) {
+	demoProcesses(t, "demo.py", "--auth")
+}
+
+func TestCoordinatedDemo(t *testing.T) {
+	demoProcesses(t, "tests/team_demo.py")
+}
+
+// Each process starts its own authenticated server. The database owns all
+// progress. Test credentials and expected API responses live in t.TempDir.
+func demoProcesses(t *testing.T, script string, options ...string) {
+	t.Helper()
 	if phase := os.Getenv("BOTARCH_DEMO_PHASE"); phase != "" {
 		if (phase != "--record" && phase != "--verify") || os.Getenv("BOTARCH_DEMO_DATABASE_URL") == "" || len(os.Getenv("BOTARCH_ADMIN_TOKEN")) < 32 {
 			t.Fatal("invalid demo subprocess configuration")
@@ -99,7 +108,8 @@ func TestAuthenticatedDemo(t *testing.T) {
 		s := service{db: db, lease: 2 * time.Second, admin: os.Getenv("BOTARCH_ADMIN_TOKEN")}
 		server := httptest.NewServer(s.routes())
 		defer server.Close()
-		cmd := exec.Command("python3", "-B", "demo.py", server.URL, "--auth", phase, os.Getenv("BOTARCH_DEMO_SNAPSHOT"))
+		args := append([]string{"-B", script, server.URL}, options...)
+		cmd := exec.Command("python3", append(args, phase, os.Getenv("BOTARCH_DEMO_SNAPSHOT"))...)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("%v: %s", err, out)
@@ -114,7 +124,7 @@ func TestAuthenticatedDemo(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, phase := range []string{"--record", "--verify"} {
-		cmd := exec.Command(os.Args[0], "-test.run=^TestAuthenticatedDemo$", "-test.v")
+		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
 		cmd.Env = append(os.Environ(), "BOTARCH_DEMO_PHASE="+phase, "BOTARCH_DEMO_DATABASE_URL="+dsn,
 			"BOTARCH_DEMO_SNAPSHOT="+snapshot, "BOTARCH_ADMIN_TOKEN="+hex.EncodeToString(secret[:]))
 		out, err := cmd.CombinedOutput()

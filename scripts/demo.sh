@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Provision only. The scenario and all HTTP checks live in demo.py.
+# Provision only. Both scenarios exercise the authenticated HTTP service.
 set -euo pipefail
 set +x
 cd "$(dirname "$0")/.."
@@ -22,4 +22,4 @@ if [[ -z "${BOTARCH_TEST_DATABASE_URL:-}" ]]; then
     export BOTARCH_TEST_DATABASE_URL="postgres://postgres:$password@$addr/postgres?sslmode=disable"
 fi
 
-go test -count=1 -v -run '^TestAuthenticatedDemo$' .
+go test -count=1 -v -run '^Test(Authenticated|Coordinated)Demo$' .
