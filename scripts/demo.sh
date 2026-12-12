@@ -1,18 +1,38 @@
 #!/usr/bin/env bash
-# Provision only. Both scenarios exercise the authenticated HTTP service.
+# The default run verifies both authenticated scenarios. --workspace leaves an
+# isolated, interactive example open until the operator presses Enter.
 set -euo pipefail
 set +x
 cd "$(dirname "$0")/.."
 command -v go >/dev/null
 command -v python3 >/dev/null
+if (( $# > 1 )) || [[ $# == 1 && $1 != --workspace ]]; then
+    echo "Usage: bash scripts/demo.sh [--workspace]" >&2
+    exit 2
+fi
 
-if [[ -z "${BOTARCH_TEST_DATABASE_URL:-}" ]]; then
+pg_id='' server_id='' team_id='' tmp=''
+cleanup() {
+    if [[ -n "$team_id" ]]; then
+        kill "$team_id" 2>/dev/null || true
+        wait "$team_id" 2>/dev/null || true
+    fi
+    if [[ -n "$server_id" ]]; then
+        kill "$server_id" 2>/dev/null || true
+        wait "$server_id" 2>/dev/null || true
+    fi
+    if [[ -n "$pg_id" ]]; then docker rm -fv "$pg_id" >/dev/null 2>&1 || true; fi
+    if [[ -n "$tmp" ]]; then rm -rf -- "$tmp"; fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+if [[ ${1:-} == --workspace || -z "${BOTARCH_TEST_DATABASE_URL:-}" ]]; then
+    # The interactive binary gets an entire fresh DB, never the caller's DB.
     password=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
     pg_id=$(POSTGRES_PASSWORD="$password" docker run -d --rm -e POSTGRES_PASSWORD \
         -p 127.0.0.1::5432 postgres:16)
-    trap 'docker rm -fv "$pg_id" >/dev/null 2>&1 || true' EXIT
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
     for ((i=0;i<60;i++)); do
         if docker exec "$pg_id" pg_isready -q -h 127.0.0.1 -U postgres; then break; fi
         sleep 1
@@ -22,4 +42,59 @@ if [[ -z "${BOTARCH_TEST_DATABASE_URL:-}" ]]; then
     export BOTARCH_TEST_DATABASE_URL="postgres://postgres:$password@$addr/postgres?sslmode=disable"
 fi
 
-go test -count=1 -v -run '^Test(Authenticated|Coordinated)Demo$' .
+if [[ ${1:-} != --workspace ]]; then
+    go test -count=1 -v -run '^Test(Authenticated|Coordinated)Demo$' .
+    exit
+fi
+
+umask 077
+tmp=$(mktemp -d)
+go build -o "$tmp/botarch" .
+admin=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
+BOTARCH_ADDR=127.0.0.1:0 BOTARCH_MODE=auth BOTARCH_ADMIN_TOKEN="$admin" \
+    DATABASE_URL="$BOTARCH_TEST_DATABASE_URL" "$tmp/botarch" 2>"$tmp/server.log" &
+server_id=$!
+unset DATABASE_URL BOTARCH_TEST_DATABASE_URL BOTARCH_ADMIN_TOKEN
+for ((i=0;i<150;i++)); do
+    url=$(sed -n 's|^.*BotArch listening on \(http://127\.0\.0\.1:[0-9]*\)$|\1|p' "$tmp/server.log")
+    if [[ -n "$url" ]]; then break; fi
+    if ! kill -0 "$server_id" 2>/dev/null; then break; fi
+    sleep 0.1
+done
+if [[ -z "$url" ]]; then echo "Temporary API did not start." >&2; exit 1; fi
+export BOTARCH_URL="$url"
+team=(python3 -B team.py)
+config=(examples/team.toml --state "$tmp/team")
+BOTARCH_ADMIN_TOKEN="$admin" "${team[@]}" init "${config[@]}"
+"${team[@]}" run "${config[@]}" >"$tmp/team.log" &
+team_id=$!
+BOTARCH_ADMIN_TOKEN="$admin" python3 -B - <<'PY'
+import os
+import time
+
+from botarch import Client, coordinator_id
+
+api = Client(os.environ["BOTARCH_URL"], os.environ["BOTARCH_ADMIN_TOKEN"])
+goal = api.call("goals", dict(kind="work", title="Make setup easier for a new user",
+    priority=10, constraints="Use synthetic data only. Keep all changes local.",
+    coordinator_id=coordinator_id(api, "auto"), auto_capabilities=["research", "coding"],
+    auto_limit=2), 201)
+for _ in range(120):
+    data = api.get(f"goals/{goal['id']}")
+    if data["work_completed"] == 2 and any(d["status"] == "pending" and d["kind"] == "approval"
+                                         for d in data["decisions"]):
+        print("Research and coding complete. The writing step is waiting for approval.")
+        break
+    time.sleep(0.25)
+else:
+    raise SystemExit("The example workers did not reach the approval step.")
+PY
+printf '\nOpen %s/ in a local browser.\n' "$url"
+if [[ -t 1 ]]; then
+    printf 'Temporary admin token: %s\n' "$admin"
+else
+    printf '%s\n' "$admin" >"$tmp/admin"
+    printf 'Read the temporary admin token with: cat %q\n' "$tmp/admin"
+fi
+printf 'Press Enter or Ctrl+C to stop and remove this disposable workspace.\n'
+read -r _ || true

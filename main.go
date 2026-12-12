@@ -49,7 +49,14 @@ func main() {
 	}
 	s := service{db: db, lease: 30 * time.Second, admin: admin}
 	server := http.Server{Addr: addr, Handler: s.routes(), ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second}
-	log.Fatal(server.ListenAndServe())
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	// Port zero lets a disposable workspace bind atomically without racing
+	// another local process for a supposedly free port.
+	log.Printf("BotArch listening on http://%s", listener.Addr())
+	log.Fatal(server.Serve(listener))
 }
 func decode(r *http.Request, w http.ResponseWriter, v any) bool {
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536))

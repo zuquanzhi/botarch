@@ -36,7 +36,17 @@ with tempfile.TemporaryDirectory() as state:
         progress = client.get(f"goals/{goal['id']}")
         assert len({i["bot_id"] for i in progress["items"]}) == 4
         assert progress["decisions"][0]["status"] == "approved"
-        print("PASS idempotent init, unattended polling, user approval, report and clean shutdown")
+        follow = subprocess.run([*python, "botarch.py", "chat", str(goal["id"])],
+                                env=private_env, encoding="utf-8",
+                                input="Check another case\nA missing local file\nreject Keep it local\n\n",
+                                stdout=subprocess.PIPE, timeout=40, check=True)
+        assert "Which onboarding problem" in follow.stdout and "Stopped the proposed step" in follow.stdout
+        saved = client.get(f"goals/{goal['id']}")
+        assert saved["auto_used"] == 2 and saved["work_completed"] == 3 and saved["status"] == "active"
+        assert [d["status"] for d in saved["decisions"]] == ["approved", "answered", "rejected"]
+        assert saved["decisions"][-1]["reason"] == "Automatic step limit reached"
+        assert "A missing local file" in saved["items"][-2]["result"]["instruction"]
+        print("PASS idempotent init, worker supervision, user approval, follow-up, lifetime limit and refusal")
     finally:
         team.terminate()
         team.wait(timeout=10)

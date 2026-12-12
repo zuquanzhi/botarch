@@ -16,7 +16,10 @@ def coordinate(job):
                         "Prioritize the obstacle that affects new users.")
     last = history[-1]
     if last.get("decision") == "rejected" or last["state"] == "cancelled":
-        return dict(action="report", message="Stopped the proposed step. Review the existing draft.")
+        return dict(action="report", message="Stopped the proposed step. No changes were published.")
+    if last.get("decision") == "answered":
+        return delegate("research", "Check this concern in the onboarding fixture: " + last["reply"][:800],
+                        "Use the user's answer to guide the next review.")
     if last["capability"] == "research":
         return delegate("coding", "Suggest a fix for: " + last["result"]["finding"],
                         "Turn the research finding into a concrete change.")
@@ -25,7 +28,7 @@ def coordinate(job):
                         "Describe the fix so a first-time user can try it.")
     if last["capability"] == "writing":
         return dict(action="report", message=last["result"]["draft"] + " No changes were published.")
-    return dict(action="ask", message="Which onboarding problem should we investigate next?")
+    return dict(action="ask", message="Which onboarding problem should we investigate in the sample next?")
 
 
 def run(job):
