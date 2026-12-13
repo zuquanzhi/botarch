@@ -103,3 +103,53 @@ func TestExclusiveClaim(t *testing.T) {
 	}
 	checkGoal(t, raceClaims(t, api, 1, 2), 2)
 }
+
+// Pause a competing claim after it has taken its statement snapshot but
+// before locking the item. The winner commits during this narrow window.
+func TestClaimRechecksLockedRow(t *testing.T) {
+	db, api := claimFixture(t)
+	if _, err := db.Exec(`UPDATE goals SET status='paused' WHERE id=1;
+		ALTER VIEW ranked_workers RENAME TO current_ranking;
+		CREATE VIEW ranked_workers AS
+		SELECT r.* FROM current_ranking r CROSS JOIN pg_advisory_xact_lock(21581732)`); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var goal int64
+	var kind, job string
+	if err = tx.QueryRow(claimSQL, 1, 30000).Scan(&goal, &kind, &job); err != nil || goal != 2 {
+		t.Fatalf("first grant for goal %d: %v", goal, err)
+	}
+	second := make(chan *httptest.ResponseRecorder, 1)
+	go func() { second <- claimAs(api, 2) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var waiting bool
+		err := tx.QueryRow(`SELECT EXISTS (SELECT FROM pg_locks
+			WHERE locktype='advisory' AND objid=21581732 AND NOT granted)`).Scan(&waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("second claim did not reach the snapshot barrier")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if w := <-second; w.Code != http.StatusNoContent {
+		t.Fatalf("stale candidate produced a second grant: status %d", w.Code)
+	}
+	var grants int
+	if err = db.QueryRow("SELECT count(*) FROM attempts").Scan(&grants); err != nil || grants != 1 {
+		t.Fatalf("expected one persisted grant, got %d: %v", grants, err)
+	}
+}

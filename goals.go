@@ -150,6 +150,13 @@ func (s service) editGoal(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
+		// A priced claim reads the goal limit and the ledger in the same
+		// snapshot. Serialize a limit change with that read and grant.
+		if change.Budget != nil {
+			if _, err := tx.ExecContext(ctx, "SELECT id FROM workspace_policy WHERE id=1 FOR SHARE"); err != nil {
+				return err
+			}
+		}
 		g, err := lockGoal(ctx, tx, id)
 		if err != nil {
 			return err

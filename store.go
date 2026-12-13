@@ -135,14 +135,19 @@ func (s service) withBotLock(ctx context.Context, id int64, fn func(*sql.Tx) err
 	})
 }
 
+// ranked_workers filters the statement snapshot. Keep state and expiry on
+// the actual locked rows too: PostgreSQL rechecks these predicates when a
+// concurrent transaction commits a new lease or pauses the goal mid-query.
 const claimSQL = `WITH candidate AS (
  SELECT i.id,e.cost_units FROM items i JOIN goals g ON g.id=i.goal_id
  JOIN ranked_workers e ON e.item_id=i.id AND e.bot_id=$1
- WHERE NOT g.adaptive OR i.kind='coordination'
+ WHERE g.status='active'
+   AND (i.state='queued' OR (i.state='leased' AND i.expires_at<=statement_timestamp()))
+   AND (NOT g.adaptive OR i.kind='coordination'
     OR coalesce(i.expires_at,i.created_at)<=statement_timestamp()-interval '15 seconds'
     OR NOT EXISTS(SELECT FROM ranked_workers faster WHERE faster.item_id=i.id
         AND faster.authenticated AND faster.score>e.score
-        AND faster.last_poll_at>statement_timestamp()-interval '30 seconds')
+        AND faster.last_poll_at>statement_timestamp()-interval '30 seconds'))
  ORDER BY g.priority::numeric+CASE WHEN g.adaptive THEN
     floor(extract(epoch FROM statement_timestamp()-i.created_at)/3600)
     + CASE WHEN g.target_at<=statement_timestamp() THEN 20
