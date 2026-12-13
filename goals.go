@@ -35,10 +35,22 @@ func validText(value string, limit int) bool {
 	return strings.TrimSpace(value) != "" && len(value) <= limit && !strings.ContainsRune(value, 0)
 }
 
+func validAutomation(capabilities []string, limit int) bool {
+	if limit < 0 || limit > 100 || (len(capabilities) != 0 && limit == 0) {
+		return false
+	}
+	for _, capability := range capabilities {
+		if !validText(capability, 128) || capability == "coordinate" {
+			return false
+		}
+	}
+	return true
+}
+
 func (s service) createGoal(w http.ResponseWriter, r *http.Request) {
 	var g Goal
 	if !decode(r, w, &g) || !validLimit(g.BudgetUnits) || len(g.WorkerIDs) > 128 || (g.Kind != "work" && g.Kind != "life") || !validText(g.Title, 65536) ||
-		len(g.Constraints) > 4096 || strings.ContainsRune(g.Constraints, 0) || len(g.SuccessCriteria) > 2048 || strings.ContainsRune(g.SuccessCriteria, 0) || g.AutoLimit < 0 || g.AutoLimit > 100 ||
+		len(g.Constraints) > 4096 || strings.ContainsRune(g.Constraints, 0) || len(g.SuccessCriteria) > 2048 || strings.ContainsRune(g.SuccessCriteria, 0) || !validAutomation(g.AutoCapabilities, g.AutoLimit) ||
 		(g.CoordinatorID == nil && (g.AutoLimit != 0 || len(g.AutoCapabilities) > 0)) ||
 		(g.BackupCoordinatorID != nil && (g.CoordinatorID == nil || *g.BackupCoordinatorID <= 0 || *g.BackupCoordinatorID == *g.CoordinatorID)) ||
 		(g.CoordinatorID != nil && (*g.CoordinatorID <= 0 || len(g.Title) > 4096)) {
@@ -52,16 +64,6 @@ func (s service) createGoal(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if g.InitialRequest != "" && (g.CoordinatorID == nil || !validText(g.InitialRequest, 4096)) {
-		bad(w)
-		return
-	}
-	for _, capability := range g.AutoCapabilities {
-		if !validText(capability, 128) || capability == "coordinate" {
-			bad(w)
-			return
-		}
-	}
-	if len(g.AutoCapabilities) > 0 && g.AutoLimit == 0 {
 		bad(w)
 		return
 	}
@@ -106,6 +108,54 @@ func (s service) createGoal(w http.ResponseWriter, r *http.Request) {
 	})
 	if !failure(w, err) {
 		respond(w, 201, map[string]int64{"id": id})
+	}
+}
+
+// Only the rules for subsequent proposals change. Existing approvals, pending
+// decisions, issued leases and lifetime use are preserved. Compare the exact
+// settings displayed to the owner under the same lock used for delegation.
+func (s service) changeAutomation(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	type settings struct {
+		Caps  pq.StringArray `json:"auto_capabilities"`
+		Limit *int           `json:"auto_limit"`
+	}
+	var in struct {
+		Previous settings `json:"previous"`
+		Next     settings `json:"next"`
+		Used     *int     `json:"auto_used"`
+	}
+	if !decode(r, w, &in) || in.Used == nil || in.Previous.Limit == nil || in.Previous.Caps == nil ||
+		in.Next.Limit == nil || in.Next.Caps == nil || !validAutomation(in.Next.Caps, *in.Next.Limit) {
+		bad(w)
+		return
+	}
+	ctx := r.Context()
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
+		g, err := lockGoal(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if !g.Coordinator.Valid || g.Status == "closed" {
+			return requestError{409, "expected an open coordinated goal"}
+		}
+		if g.Used != *in.Used || g.Limit != *in.Previous.Limit || !slices.Equal(g.Auto, in.Previous.Caps) {
+			return requestError{409, "automatic permissions changed. Refresh and review again"}
+		}
+		if *in.Next.Limit < g.Used {
+			return requestError{409, "the limit cannot be below the number of steps already used"}
+		}
+		if _, err = tx.ExecContext(ctx, "UPDATE goals SET auto_limit=$2,auto_capabilities=$3 WHERE id=$1",
+			id, *in.Next.Limit, in.Next.Caps); err != nil {
+			return err
+		}
+		return audit(ctx, tx, "goal.automation", id, in)
+	})
+	if !failure(w, err) {
+		w.WriteHeader(204)
 	}
 }
 

@@ -1,5 +1,5 @@
 import { el, t, icon, button, link, avatar, date, pill, empty } from "./ui.js";
-import { addWork, closeGoal, editPriority, messageForm, replaceBot, reviewItem } from "./forms.js";
+import { addWork, closeGoal, editAutomation, editPriority, messageForm, replaceBot, reviewItem } from "./forms.js";
 
 function instructionView(capability, instruction) {
   if (capability?.startsWith("local.")) {
@@ -152,11 +152,12 @@ function context(goal, bots, send) {
   if (goal.blocked) facts.append(el("dt", "", t("blocked")), el("dd", "", String(goal.blocked)));
   if (lead) {
     if (backup) facts.append(el("dt", "", t("backup")), el("dd", "", backup.name));
-    const quota = goal.auto_limit ? goal.auto_used + " / " + goal.auto_limit : t("reviews");
+    const quota = goal.auto_capabilities.length ? goal.auto_used + " / " + goal.auto_limit : t("reviews");
     facts.append(el("dt", "", t("quota")), el("dd", "", quota));
     if (goal.auto_capabilities.length) {
       panel.append(el("div", "caps", goal.auto_capabilities.map(cap => el("code", "", cap))));
     }
+    if (goal.status !== "closed") panel.append(button("futureGrants", () => editAutomation(goal, bots, send), "plain", "edit"));
   }
   if (goal.constraints) {
     panel.append(el("h4", "", t("constraints")), el("p", "pre", goal.constraints));

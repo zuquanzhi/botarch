@@ -406,6 +406,24 @@ async function exercise(browser) {
       assert.equal(first.items[0].instruction, supplied);
       assert.equal(first.coordinator_id, desk.id);
       assert.equal(first.auto_limit, 0);
+      await button("Future permissions").click();
+      await page.locator("dialog").getByLabel("local.feedback").check();
+      await page.locator("dialog").getByLabel("local.write").check();
+      await page.locator("dialog").getByLabel("Automatic step limit").fill("4");
+      await page.locator("dialog").getByText("Automatic steps left · 4").waitFor();
+      await submit("Save");
+      const granted = await api("goals/" + created.id);
+      assert.deepEqual(granted.auto_capabilities, ["local.feedback", "local.write"]);
+      assert.equal(granted.auto_limit, 4);
+      assert.equal(granted.auto_used, 0);
+      await button("Future permissions").click();
+      await page.locator("dialog").getByLabel("local.feedback").uncheck();
+      await page.locator("dialog").getByLabel("local.write").uncheck();
+      await page.locator("dialog").getByText("Automatic steps left · 0").waitFor();
+      await submit("Save");
+      const reviewed = await api("goals/" + created.id);
+      assert.deepEqual(reviewed.auto_capabilities, []);
+      assert.equal(reviewed.auto_used, 0);
     } else {
       await page.keyboard.press("Escape");
       await page.locator("dialog").waitFor({ state: "hidden" });

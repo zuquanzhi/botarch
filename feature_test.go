@@ -23,6 +23,7 @@ func TestOperatorCLI(t *testing.T)      { featureTest(t, "operator") }
 func TestTeamAvailability(t *testing.T) { featureTest(t, "availability") }
 func TestPersonalTeam(t *testing.T)     { featureTest(t, "personal") }
 func TestReplaceBot(t *testing.T)       { featureTest(t, "replacement") }
+func TestAutomationPolicy(t *testing.T) { featureTest(t, "automation") }
 func TestChannelScope(t *testing.T)     { featureTest(t, "channel") }
 func TestAdapterProtocols(t *testing.T) { featureTest(t, "protocol") }
 func TestProjectReview(t *testing.T)    { featureTest(t, "review") }

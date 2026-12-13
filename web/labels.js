@@ -1,5 +1,8 @@
 // Interface text only. Goal, bot and decision content stays in its original language.
 const labels = {
+  futureGrants: ["Future permissions", "后续自动授权", "今後の権限"],
+  remainingGrants: ["Automatic steps left", "剩余自动步数", "残りの自動ステップ"],
+  grantHelp: ["The limit includes steps already used. Clear all checks to require review. Existing work and pending decisions are unchanged.", "总上限包含已用步数。取消全部勾选后，新派工都需要审批。已有工作和待审批事项不受影响。", "上限には使用済みの回数も含まれます。全項目を外すと新しい依頼は承認が必要になります。既存作業と承認待ちは変わりません。"],
   tryExample: ["Try a local example", "试用本地样例", "ローカルのサンプル"],
   chooseExample: ["Write my own goal", "填写自己的目标", "自分の目標を入力"],
   sampleFeedback: ["Group user feedback", "整理用户反馈", "利用者のフィードバックを分類"],

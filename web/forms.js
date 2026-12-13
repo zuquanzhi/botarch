@@ -172,6 +172,37 @@ export function editPriority(goal, bots, send) {
   });
 }
 
+export function editAutomation(goal, bots, send) {
+  const eligible = bots.filter(b => b.authenticated && b.status === "ready" &&
+    (!goal.worker_ids.length || goal.worker_ids.includes(b.id)));
+  const caps = [...new Set([...goal.auto_capabilities, ...eligible.flatMap(b => b.capabilities)])]
+    .filter(cap => cap !== "coordinate").sort();
+  const fields = caps.map(cap => Object.assign(el("input"), {
+    type: "checkbox", value: cap, checked: goal.auto_capabilities.includes(cap),
+  }));
+  const total = number(goal.auto_limit, goal.auto_used, 100);
+  const remaining = el("strong");
+  const update = () => {
+    remaining.textContent = t("remainingGrants") + " · " + (fields.some(b => b.checked) ?
+      Math.max(0, total.valueAsNumber - goal.auto_used || 0) : 0);
+    total.min = fields.some(b => b.checked) ? Math.max(1, goal.auto_used) : goal.auto_used;
+  };
+  for (const field of fields) field.onchange = update;
+  total.oninput = update;
+  update();
+  modal("futureGrants", "save", [
+    el("strong", "", goal.title),
+    el("p", "", t("quota") + " · " + goal.auto_used + " / " + goal.auto_limit),
+    el("fieldset", "", el("legend", "", t("auto")), el("div", "checks",
+      fields.map(box => el("label", "check", box, box.value)))),
+    field("autoLimit", total), remaining, el("p", "muted", t("grantHelp")),
+  ], () => send("/goals/" + goal.id + "/automation", {
+    auto_used: goal.auto_used,
+    previous: { auto_limit: goal.auto_limit, auto_capabilities: goal.auto_capabilities },
+    next: { auto_limit: total.valueAsNumber, auto_capabilities: fields.filter(b => b.checked).map(b => b.value) },
+  }, "PUT"));
+}
+
 export function replaceBot(goal, previous, candidates, send) {
   const target = choice([["", t("chooseReplacement")], ...candidates.map(bot =>
     [bot.id, bot.name + " #" + bot.id + " · " + t("units") + " " + bot.cost_units])]);

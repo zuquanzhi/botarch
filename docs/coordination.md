@@ -63,6 +63,8 @@ The scheduler chooses an eligible bot. A coordinator cannot select a bot ID, gra
 
 The default automatic step limit is zero. A nonempty allowlist requires a limit of 1–100. One automatic delegation consumes one step when queued. Retries do not consume additional steps. Approvals, answers, reports and follow-ups do not reset this goal-wide counter.
 
+An owner may adjust future grants on an open goal. For example, once two automatic steps have been consumed, a total limit of four authorizes at most two more. The workspace compares the last observed settings and usage before applying a change. Existing pending decisions still require an answer. Work already queued keeps its authorization. To suspend outstanding work, pause the goal or use [workspace controls](runner.md#control-costs-and-access).
+
 An approval permits **one attempt per recorded step by an eligible bot at claim time**. The pool can change before a claim. Set `worker_ids` at goal creation to restrict the pool. Rejecting returns your explanation to the coordinator.
 
 **The risk label comes from the coordinator.** The controller enforces the label and capability policy. It cannot infer all real effects of free-form instructions or measure model spend. Give each executor the minimum tool permissions it needs, keep sensitive capabilities out of the automatic list and set any financial limits at the execution boundary. Coordinator calls themselves can also cost money when connected to a paid provider.

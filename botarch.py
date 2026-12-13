@@ -269,6 +269,13 @@ def run(client, args):
         body = dict(from_bot_id=args.old, to_bot_id=args.new, unfinished_items=args.items)
         client.call(f"goals/{args.id}/replace-bot", body, 204)
         return {"id": args.id, "action": cmd, "status": "paused"}
+    if cmd == "automation":
+        goal = client.get(f"goals/{args.id}")
+        previous = {key: goal[key] for key in ("auto_limit", "auto_capabilities")}
+        next_rules = dict(auto_limit=args.limit, auto_capabilities=args.auto or [])
+        body = dict(previous=previous, next=next_rules, auto_used=goal["auto_used"])
+        client.call(f"goals/{args.id}/automation", body, 204, "PUT")
+        return {"id": args.id, "auto_used": goal["auto_used"], **next_rules}
     if cmd in ("controls", "bot-settings"):
         keys = (("stopped", "daily_limit_units", "review_capabilities") if cmd == "controls" else
                 ("status", "cost_units", "revoke"))
@@ -374,6 +381,12 @@ def parser():
     replace.add_argument("new", type=int, metavar="NEW_BOT_ID")
     replace.add_argument("--items", type=int, nargs="*", default=[], metavar="ID",
                          help="Confirm every currently queued or leased item ID")
+    automation = sub.add_parser("automation", help="Set permissions for future proposals on a goal")
+    automation.add_argument("id", type=int, metavar="GOAL_ID")
+    automation.add_argument("--limit", type=int, required=True, help="Lifetime total, including steps already used")
+    rules = automation.add_mutually_exclusive_group(required=True)
+    rules.add_argument("--auto", nargs="+", help="Replace the automatic capability list")
+    rules.add_argument("--review-all", action="store_true", help="Require approval for all future proposals")
     controls = sub.add_parser("controls", help="Change workspace policy. Stop invalidates all live leases.")
     state = controls.add_mutually_exclusive_group()
     state.add_argument("--stop", dest="stopped", action="store_true", default=None)

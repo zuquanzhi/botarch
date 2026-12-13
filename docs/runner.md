@@ -170,6 +170,8 @@ Each registration defaults to zero cost. Use `--cost-units` on registration or s
 | Read the workspace policy | `python3 botarch.py policy` |
 | Set the daily limit and replace the mandatory review list | `python3 botarch.py controls --daily-limit-units 20 --review publishing payments` |
 | Change one goal's limit | `python3 botarch.py budget GOAL_ID 10` |
+| Change future routine grants, allowing four steps over the goal lifetime | `python3 botarch.py automation GOAL_ID --limit 4 --auto research writing` |
+| Require review of every new delegation, preserving two already consumed steps | `python3 botarch.py automation GOAL_ID --limit 2 --review-all` |
 | Authorize a policy-held step after inspecting it | `python3 botarch.py authorize ITEM_ID` |
 | Configure a fixed charge per acquisition | `python3 botarch.py bot-settings BOT_ID --cost-units 2` |
 | Suspend one bot and invalidate its lease | `python3 botarch.py bot-settings BOT_ID --status offline` |

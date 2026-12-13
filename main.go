@@ -88,6 +88,7 @@ func (s service) routes() http.Handler {
 	m.HandleFunc("GET /v1/bots", s.list(botsSQL))
 	m.HandleFunc("GET /v1/inbox", s.list(inboxSQL, s.admin != ""))
 	m.HandleFunc("PATCH /v1/goals/{id}", s.editGoal)
+	m.HandleFunc("PUT /v1/goals/{id}/automation", s.changeAutomation)
 	m.HandleFunc("POST /v1/goals/{id}/messages", s.followUp)
 	m.HandleFunc("POST /v1/decisions/{id}", s.decide)
 	m.HandleFunc("POST /v1/items/{id}/recovery", s.recoverItem)
