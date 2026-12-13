@@ -78,6 +78,8 @@ func (s service) routes() http.Handler {
 	m.HandleFunc("GET /v1/audit", s.list("SELECT coalesce(jsonb_agg(to_jsonb(log) ORDER BY id DESC),'[]'::jsonb) FROM (SELECT * FROM audit_events ORDER BY id DESC LIMIT 200) log"))
 	m.HandleFunc("PATCH /v1/bots/{id}", s.editBot)
 	m.HandleFunc("POST /v1/items/{id}/authorize", s.authorizeItem)
+	m.HandleFunc("POST /v1/items/{id}/reviews", s.reviewItem)
+	m.HandleFunc("GET /v1/skills", s.list("SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY bot_id,capability),'[]'::jsonb) FROM skill_stats s"))
 	m.HandleFunc("GET /v1/me", s.me)
 	m.HandleFunc("POST /v1/goals", s.createGoal)
 	m.HandleFunc("GET /v1/goals", s.list(goalsSQL))

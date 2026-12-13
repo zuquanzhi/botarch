@@ -16,3 +16,4 @@ func featureTest(t *testing.T, script string) {
 }
 
 func TestWorkspacePolicy(t *testing.T) { featureTest(t, "policy") }
+func TestParallelReview(t *testing.T)  { featureTest(t, "parallel") }

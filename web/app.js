@@ -85,7 +85,9 @@ async function refresh(force = false) {
         });
       }
     }
-    const next = { goals, bots, entries: pending(inbox), goal, page };
+    const scopes = new Map(goals.map(g => [g.id, g.worker_ids]));
+    const entries = pending(inbox).map(e => ({ ...e, worker_ids: scopes.get(e.goal_id) }));
+    const next = { goals, bots, entries, goal, page };
     $("#login").hidden = true;
     $("#app").hidden = false;
     $("#login-error").textContent = "";

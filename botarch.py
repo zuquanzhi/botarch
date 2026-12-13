@@ -90,6 +90,8 @@ def describe_item(item):
     if item["state"] == "blocked":
         return f"{item['capability']} [blocked] {result['message']}"
     if item["kind"] == "coordination" and result:
+        if result["action"] == "parallel":
+            return "Parallel steps — " + ", ".join(t["capability"] for t in result["tasks"])
         if result["action"] == "delegate":
             return f"Proposed {result['capability']} ({result['risk']}) — {result['reason']}"
         return f"{result['action'].title()} — {result['message']}"
@@ -129,6 +131,8 @@ def show(data, command):
                        f"#{i['attempt_id']} — check for effects before retrying. {i['instruction']}"))
         for i in data["unmatched"]:
             print(safe(f"Goal #{i['goal_id']} · item #{i['item_id']} needs a ready bot for {i['capability']}"))
+        for i in data.get("holds", []):
+            print(safe(f"Goal #{i['goal_id']} · item #{i['item_id']} on hold · {i['reason']} · {i['instruction']}"))
         for i in data.get("waiting", []):
             print(safe(f"Goal #{i['goal_id']} · item #{i['item_id']} waiting since {i['waiting_since']}. "
                        f"No recent poll for {i['capability']}. Check workers and backoff."))
@@ -192,7 +196,7 @@ def chat(client, goal_id):
         else:
             inbox = client.get("inbox")
             blocked = {k: [x for x in v if x["goal_id"] == goal_id] for k, v in inbox.items()}
-            if blocked["stalled"] or blocked["unmatched"] or blocked.get("waiting"):
+            if blocked["stalled"] or blocked["unmatched"] or blocked.get("waiting") or blocked.get("holds"):
                 show(blocked, "inbox")
                 return
             time.sleep(1)

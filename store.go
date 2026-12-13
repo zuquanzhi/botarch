@@ -34,6 +34,9 @@ var blockers string
 //go:embed migrations/008.sql
 var safeguards string
 
+//go:embed migrations/009.sql
+var parallelWork string
+
 func migrate(ctx context.Context, db *sql.DB) error {
 	tx, e := db.BeginTx(ctx, nil)
 	if e != nil {
@@ -48,7 +51,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if e != nil {
 		return e
 	}
-	for i, statement := range []string{initial, credentials, capacityIndex, coordination, presence, standby, blockers, safeguards} {
+	for i, statement := range []string{initial, credentials, capacityIndex, coordination, presence, standby, blockers, safeguards, parallelWork} {
 		var applied bool
 		e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM botarch_versions WHERE version=$1)", i+1).Scan(&applied)
 		if e != nil {
@@ -76,6 +79,7 @@ type Goal struct {
 	Title               string         `json:"title"`
 	Priority            int32          `json:"priority"`
 	Constraints         string         `json:"constraints"`
+	SuccessCriteria     string         `json:"success_criteria"`
 	CoordinatorID       *int64         `json:"coordinator_id"`
 	BackupCoordinatorID *int64         `json:"backup_coordinator_id"`
 	AutoCapabilities    pq.StringArray `json:"auto_capabilities"`
@@ -127,9 +131,18 @@ func (s service) withBotLock(ctx context.Context, id int64, fn func(*sql.Tx) err
 
 const claimSQL = `WITH candidate AS (
  SELECT i.id,e.cost_units FROM items i JOIN goals g ON g.id=i.goal_id
- JOIN eligible_workers e ON e.item_id=i.id AND e.bot_id=$1
- WHERE NOT e.busy AND e.hold IS NULL
- ORDER BY g.priority DESC,g.target_at NULLS LAST,i.id FOR SHARE OF g SKIP LOCKED FOR UPDATE OF i SKIP LOCKED LIMIT 1
+ JOIN ranked_workers e ON e.item_id=i.id AND e.bot_id=$1
+ WHERE NOT g.adaptive OR i.kind='coordination'
+    OR coalesce(i.expires_at,i.created_at)<=statement_timestamp()-interval '15 seconds'
+    OR NOT EXISTS(SELECT FROM ranked_workers faster WHERE faster.item_id=i.id
+        AND faster.authenticated AND faster.score>e.score
+        AND faster.last_poll_at>statement_timestamp()-interval '30 seconds')
+ ORDER BY g.priority::numeric+CASE WHEN g.adaptive THEN
+    floor(extract(epoch FROM statement_timestamp()-i.created_at)/3600)
+    + CASE WHEN g.target_at<=statement_timestamp() THEN 20
+        WHEN g.target_at<=statement_timestamp()+interval '1 day' THEN 10 ELSE 0 END
+    ELSE 0 END DESC,g.target_at NULLS LAST,i.id
+ FOR SHARE OF g SKIP LOCKED FOR UPDATE OF i SKIP LOCKED LIMIT 1
 ), claimed AS (
  UPDATE items i SET state='leased',bot_id=$1,token=gen_random_uuid(),
  expires_at=clock_timestamp()+$2::bigint*interval '1 millisecond'
@@ -137,7 +150,7 @@ const claimSQL = `WITH candidate AS (
 ), logged AS (
  INSERT INTO attempts(item_id,bot_id,expires_at,cost_units) SELECT id,bot_id,expires_at,cost_units FROM claimed RETURNING id
 ) SELECT c.goal_id,c.kind,jsonb_build_object('id',c.id,'goal_id',c.goal_id,'capability',c.capability,
- 'instruction',c.instruction,'kind',c.kind,'source_item_id',c.source_item_id,'reason',c.reason,
+ 'instruction',c.instruction,'kind',c.kind,'source_item_id',c.source_item_id,'reason',c.reason,'branch_index',c.branch_index,
  'attempt_id',a.id,'lease_token',c.token,'expires_at',c.expires_at) FROM claimed c CROSS JOIN logged a`
 
 // Recheck the deadline after acquiring the row lock. Otherwise a statement
@@ -159,7 +172,7 @@ const progressSQL = `SELECT to_jsonb(g)||jsonb_build_object('total',count(i.id),
  'decisions',coalesce((SELECT jsonb_agg(to_jsonb(d) ORDER BY d.id)
  FROM decisions d JOIN items di ON di.id=d.item_id WHERE di.goal_id=g.id),'[]'::jsonb),
  'items',coalesce(
- jsonb_agg((to_jsonb(i)-'token')||jsonb_build_object('attempts',coalesce(
+ jsonb_agg((to_jsonb(i)-'token')||jsonb_build_object('review',(SELECT to_jsonb(r) FROM item_reviews r WHERE r.item_id=i.id),'attempts',coalesce(
  (SELECT jsonb_agg(to_jsonb(a)||jsonb_build_object('updates',coalesce(
  (SELECT jsonb_agg(to_jsonb(u) ORDER BY u.id) FROM item_updates u WHERE u.attempt_id=a.id),'[]'::jsonb),
  'recovery',to_jsonb(r)) ORDER BY a.id)

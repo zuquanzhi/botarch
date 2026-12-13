@@ -143,7 +143,7 @@ func (s service) recoverItem(w http.ResponseWriter, r *http.Request) {
 		if !g.Coordinator.Valid {
 			return nil
 		}
-		return queueTurn(ctx, tx, goalID, id, in.Message, "User skipped an exhausted item")
+		return afterWork(ctx, tx, goalID, id, in.Message, "User skipped an exhausted item")
 	})
 	if !failure(w, err) {
 		w.WriteHeader(204)

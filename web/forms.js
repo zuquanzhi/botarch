@@ -1,26 +1,26 @@
 import { $, el, t, button } from "./ui.js";
 
-function field(label, input) {
+export function field(label, input) {
   return el("label", "", t(label), input);
 }
 
-function text(name, maxLength = 4096, multiline = false) {
+export function text(name, maxLength = 4096, multiline = false) {
   const node = el(multiline ? "textarea" : "input");
   Object.assign(node, { name, maxLength, required: true });
   return node;
 }
 
-function number(value, min = -2147483648, max = 2147483647) {
+export function number(value, min = -2147483648, max = 2147483647) {
   return Object.assign(el("input"), { type: "number", required: true, min, max, value });
 }
 
-function choice(options) {
+export function choice(options) {
   const node = el("select");
   for (const [value, label] of options) node.add(new Option(label, value));
   return node;
 }
 
-function modal(title, submit, controls, save, danger = false) {
+export function modal(title, submit, controls, save, danger = false) {
   const dialog = $("#dialog");
   const error = el("p", "error");
   error.setAttribute("role", "alert");
@@ -52,6 +52,17 @@ export function newGoal(bots, send) {
   const leads = ready.filter(bot => bot.capabilities.includes("coordinate"));
   const caps = [...new Set(ready.flatMap(bot => bot.capabilities))].filter(cap => cap !== "coordinate").sort();
   const title = text("title");
+  const criteria = text("success_criteria", 2048);
+  criteria.required = false;
+  const budget = number(0, 0, 1e12);
+  const adaptive = Object.assign(el("input"), { type: "checkbox" });
+  const due = Object.assign(el("input"), { type: "datetime-local" });
+  const specialists = ready.filter(bot => bot.capabilities.some(c => c !== "coordinate"));
+  const workers = specialists.map(bot => Object.assign(el("input"), { type: "checkbox", value: bot.id }));
+  const advanced = el("details", "settings", el("summary", "", t("settings")), field("criteria", criteria),
+    field("goalLimit", budget), field("target", due), el("label", "check", adaptive, t("adaptive")),
+    el("p", "muted", t("scope")), el("div", "checks", workers.map((box,i) =>
+      el("label", "check", box, specialists[i].name + " #" + box.value))));
   const kind = choice(["work", "life"].map(key => [key, t(key)]));
   const priority = number(0);
   const constraints = text("constraints", 4096, true);
@@ -79,10 +90,12 @@ export function newGoal(bots, send) {
   modal("newGoal", "create", [
     field("title", title),
     el("div", "pair", field("kind", kind), field("priority", priority)),
-    field("constraints", constraints), field("lead", lead), standby, policy,
+    field("constraints", constraints), field("lead", lead), standby, policy, advanced,
   ], () => {
     const goal = { title: title.value.trim(), kind: kind.value, priority: priority.valueAsNumber,
-      constraints: constraints.value.trim() };
+      constraints: constraints.value.trim(), success_criteria: criteria.value.trim(), budget_units: budget.valueAsNumber,
+      adaptive: adaptive.checked, worker_ids: workers.filter(box => box.checked).map(box => Number(box.value)) };
+    if (due.value) goal.target_at = new Date(due.value).toISOString();
     if (lead.value) {
       goal.coordinator_id = Number(lead.value);
       if (backup.value) goal.backup_coordinator_id = Number(backup.value);
@@ -95,8 +108,30 @@ export function newGoal(bots, send) {
 
 export function editPriority(goal, send) {
   const priority = number(goal.priority);
-  modal("priority", "save", [field("priority", priority)],
-    () => send("/goals/" + goal.id, { priority: priority.valueAsNumber }, "PATCH"));
+  const budget = number(goal.budget_units, 0, 1e12);
+  const adaptive = Object.assign(el("input"), { type: "checkbox", checked: goal.adaptive });
+  const due = Object.assign(el("input"), { type: "datetime-local" });
+  if (goal.target_at) {
+    const local = new Date(goal.target_at);
+    due.value = new Date(local - local.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  }
+  const initial = due.value;
+  modal("settings", "save", [field("priority", priority), field("goalLimit", budget), field("target", due),
+    el("label", "check", adaptive, t("adaptive"))], () => {
+    const update = { priority: priority.valueAsNumber, budget_units: budget.valueAsNumber, adaptive: adaptive.checked };
+    if (due.value !== initial) update.target_at = due.value ? new Date(due.value).toISOString() : "";
+    return send("/goals/" + goal.id, update, "PATCH");
+  });
+}
+
+export function reviewItem(item, report, send) {
+  const rating = number(4, 1, 5);
+  const feedback = text("comment", 2048, true);
+  const revise = Object.assign(el("input"), { type: "checkbox" });
+  modal("review", "save", [el("p", "pre", item.instruction), field("rating", rating), field("comment", feedback),
+    report ? el("label", "check", revise, t("revise")) : null], () => send("/items/" + item.id + "/reviews", {
+    rating: rating.valueAsNumber, comment: feedback.value.trim(), report_id: revise.checked ? report.id : 0,
+  }));
 }
 
 export function closeGoal(goal, send) {

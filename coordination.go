@@ -12,12 +12,14 @@ import (
 // Only a turn explicitly assigned to the goal's coordinator can produce a
 // proposal. The same JSON returned by any specialist is ordinary result data.
 type proposal struct {
-	Action      string `json:"action"`
-	Reason      string `json:"reason,omitempty"`
-	Capability  string `json:"capability,omitempty"`
-	Instruction string `json:"instruction,omitempty"`
-	Risk        string `json:"risk,omitempty"`
-	Message     string `json:"message,omitempty"`
+	Action      string     `json:"action"`
+	Reason      string     `json:"reason,omitempty"`
+	Capability  string     `json:"capability,omitempty"`
+	Instruction string     `json:"instruction,omitempty"`
+	Risk        string     `json:"risk,omitempty"`
+	Message     string     `json:"message,omitempty"`
+	Tasks       []proposal `json:"tasks,omitempty"`
+	Plan        []string   `json:"plan,omitempty"`
 }
 
 func parseProposal(data []byte) (proposal, error) {
@@ -25,10 +27,31 @@ func parseProposal(data []byte) (proposal, error) {
 	invalid := requestError{400, "expected a delegate, ask or report proposal"}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&p) != nil {
+	if dec.Decode(&p) != nil || len(p.Plan) > 12 || (p.Action != "parallel" && len(p.Tasks) > 0) {
 		return p, invalid
 	}
+	for _, step := range p.Plan {
+		if !validText(step, 512) {
+			return p, invalid
+		}
+	}
 	switch p.Action {
+	case "parallel":
+		if len(p.Tasks) < 2 || len(p.Tasks) > 6 || !validText(p.Reason, 2048) || p.Capability != "" || p.Instruction != "" || p.Message != "" || p.Risk != "" {
+			return p, invalid
+		}
+		for _, task := range p.Tasks {
+			if task.Action != "delegate" || len(task.Plan) != 0 || len(task.Tasks) != 0 {
+				return p, invalid
+			}
+			raw, err := json.Marshal(task)
+			if err != nil {
+				return p, invalid
+			}
+			if _, err := parseProposal(raw); err != nil {
+				return p, invalid
+			}
+		}
 	case "delegate":
 		if !validText(p.Reason, 2048) || !validText(p.Capability, 128) || p.Capability == "coordinate" ||
 			!validText(p.Instruction, 4096) || p.Message != "" {
@@ -53,13 +76,17 @@ func parseProposal(data []byte) (proposal, error) {
 // are ordered chronologically. The full history remains in PostgreSQL.
 const briefSQL = `SELECT $2::jsonb || jsonb_build_object('context',jsonb_build_object(
     'title',g.title,'constraints',g.constraints,'kind',g.kind,'priority',g.priority,
+    'success_criteria',g.success_criteria,'target_at',g.target_at,
+    'plan',coalesce((SELECT result->'plan' FROM items WHERE goal_id=g.id AND kind='coordination'
+        AND result ? 'plan' ORDER BY id DESC LIMIT 1),'[]'::jsonb),
     'auto_capabilities',g.auto_capabilities,'auto_remaining',g.auto_limit-g.auto_used,
     'capabilities',coalesce((SELECT jsonb_agg(DISTINCT cap ORDER BY cap)
         FROM bots b CROSS JOIN LATERAL unnest(b.capabilities) cap
         WHERE b.status='ready' AND cap<>'coordinate' AND (cardinality(g.worker_ids)=0 OR b.id=ANY(g.worker_ids))
         AND (NOT $3 OR b.credential_hash IS NOT NULL)),'[]'::jsonb),
     'history',coalesce((SELECT jsonb_agg(to_jsonb(entry) ORDER BY entry.id) FROM (
-        SELECT i.id,i.source_item_id,i.kind,i.capability,i.instruction,i.reason,i.state,i.result,
+        SELECT i.id,i.source_item_id,i.kind,i.capability,i.instruction,i.reason,i.state,i.result,i.branch_index,
+            (SELECT to_jsonb(r) FROM item_reviews r WHERE r.item_id=i.id) AS review,
             d.status AS decision,d.message AS reply,
             (SELECT r.message FROM recoveries r JOIN attempts a ON a.id=r.attempt_id
              WHERE a.item_id=i.id AND r.action='skip') AS skipped_because
@@ -104,10 +131,26 @@ func queueTurn(ctx context.Context, tx *sql.Tx, goalID int64, source any, instru
 	return err
 }
 
+func (p proposal) assignments() []proposal {
+	if p.Action == "parallel" {
+		return p.Tasks
+	}
+	return []proposal{p}
+}
+
 func delegate(ctx context.Context, tx *sql.Tx, goalID, source int64, p proposal, attempts int) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO items(goal_id,source_item_id,capability,instruction,reason,max_attempts,approved)
-        VALUES($1,$2,$3,$4,$5,$6,$7)`, goalID, source, p.Capability, p.Instruction, p.Reason, attempts, attempts == 1)
-	return err
+	for idx, task := range p.assignments() {
+		branch := 0
+		if p.Action == "parallel" {
+			branch = idx + 1
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO items(goal_id,source_item_id,capability,instruction,reason,max_attempts,approved,branch_index)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, goalID, source, task.Capability, task.Instruction, task.Reason, attempts, attempts == 1, branch)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (p proposal) reviewReason(g goalState) string {
@@ -128,19 +171,27 @@ func applyProposal(ctx context.Context, tx *sql.Tx, g goalState, itemID int64, p
 	switch p.Action {
 	case "report":
 		return nil // The goal remains active until explicitly closed.
-	case "delegate":
-		kind, reason = "approval", p.reviewReason(g)
-		if reason == "" {
+	case "delegate", "parallel":
+		kind, reason = "approval", ""
+		for _, task := range p.assignments() {
+			if reason = task.reviewReason(g); reason != "" {
+				break
+			}
 			var guarded bool
-			if err := tx.QueryRowContext(ctx, "SELECT $1=ANY(review_capabilities) FROM workspace_policy", p.Capability).Scan(&guarded); err != nil {
+			if err := tx.QueryRowContext(ctx, "SELECT $1=ANY(review_capabilities) FROM workspace_policy", task.Capability).Scan(&guarded); err != nil {
 				return err
 			}
 			if guarded {
 				reason = "Approval required by workspace policy"
+				break
 			}
 		}
+		n := len(p.assignments())
+		if reason == "" && g.Used+n > g.Limit {
+			reason = "Automatic step limit reached"
+		}
 		if reason == "" {
-			if _, err := tx.ExecContext(ctx, "UPDATE goals SET auto_used=auto_used+1 WHERE id=$1", g.ID); err != nil {
+			if _, err := tx.ExecContext(ctx, "UPDATE goals SET auto_used=auto_used+$2 WHERE id=$1", g.ID, n); err != nil {
 				return err
 			}
 			return delegate(ctx, tx, g.ID, itemID, p, 3)
@@ -213,11 +264,11 @@ func (s service) complete(ctx context.Context, id int64, c Completion) error {
 			return applyProposal(ctx, tx, g, id, p)
 		}
 		if state == "blocked" {
-			return queueTurn(ctx, tx, g.ID, id,
+			return afterWork(ctx, tx, g.ID, id,
 				"Review the specialist's blocker. Check for prior effects before proposing further work. Ask the owner if a decision is needed.",
 				"Specialist reported a blocker")
 		}
-		return queueTurn(ctx, tx, g.ID, id, "Review the specialist's result and choose the next action.", "Specialist completed work")
+		return afterWork(ctx, tx, g.ID, id, "Review the specialist's result and choose the next action.", "Specialist completed work")
 	})
 }
 

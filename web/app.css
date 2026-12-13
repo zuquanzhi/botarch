@@ -265,6 +265,8 @@ time { font-size: 12px; font-weight: 400; }
 .result { font: 13px/1.6 ui-monospace, "Cascadia Code", monospace; border-radius: 8px; padding: 12px 16px; background: #f4f7fb; color: #274663; }
 details { font-size: 13px; margin-top: 10px; color: var(--muted); }
 summary { width: fit-content; }
+.settings[open] { display: grid; gap: 12px; }
+.panel ol { padding-left: 20px; margin-bottom: 0; font-size: 13px; }
 details[open] { padding-bottom: 12px; }
 .attempt { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; }
 .collection { max-width: 840px; }
