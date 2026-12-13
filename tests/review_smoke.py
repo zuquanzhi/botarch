@@ -1,5 +1,7 @@
 """Use the real review team on a private fixture and the current checkout."""
 import os
+import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -28,6 +30,23 @@ def wait(gid, check):
             return data
         time.sleep(0.2)
     raise AssertionError("Review team timed out")
+
+
+def verify_tour(approved, declined):
+    """Keep only reproducible, non-identifying fields for the offline replay."""
+    branch = approved["items"][-6:]
+    trace = dict(title=approved["title"],status=approved["status"],
+        plan=branch[0]["result"]["plan"],
+        checks=[dict(role=i["capability"], result=i["result"]) for i in branch[1:3]],
+        proposal=branch[3]["result"],draft=branch[4]["result"]["draft"],
+        report=branch[5]["result"]["message"],declined=declined["items"][-1]["result"]["message"])
+    assert "lease_token" not in json.dumps(trace) and "bot_token" not in json.dumps(trace)
+    if os.environ.get("BOTARCH_CAPTURE_TOUR") == "1":
+        print("TOUR_JSON " + json.dumps(trace, ensure_ascii=True))
+        return
+    html = Path("docs/try.html").read_text(encoding="utf-8")
+    embedded = re.search(r'<script id="trace" type="application/json">(.*?)</script>',html,re.S)
+    assert embedded and json.loads(embedded.group(1))==trace, "Offline tour needs refreshing"
 
 
 with tempfile.TemporaryDirectory() as folder:
@@ -65,6 +84,13 @@ with tempfile.TemporaryDirectory() as folder:
                    and g["items"][-1]["kind"]=="coordination")
         assert final["status"]=="active" and final["items"][-1]["result"]["action"]=="report"
         assert len({item["bot_id"] for item in final["items"]})==4
+        run("examples/review.py",".","--state",state,"--submit")
+        another=next(g["id"] for g in api("goals") if g["id"]!=gid)
+        pending=wait(another,lambda g:len(g["decisions"])==1)
+        api(f"decisions/{pending['decisions'][0]['id']}",dict(action="reject",message="Keep the two findings only."),204)
+        declined=wait(another,lambda g:g["items"][-1]["state"]=="completed" and g["items"][-1]["result"].get("action")=="report")
+        assert declined["work_completed"]==2 and declined["status"]=="active"
+        verify_tour(final, declined)
         print("PASS four real local rule workers, redacted fixture, parallel checks, approval, report, fresh project snapshot")
     finally:
         supervisor.terminate()

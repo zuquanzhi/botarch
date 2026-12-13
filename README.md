@@ -1,82 +1,56 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/botarch-dark.svg">
-    <img src="assets/botarch.svg" width="96" height="96" alt="BotArch logo">
-  </picture>
-</p>
-<h1 align="center">BotArch</h1>
-<p align="center"><strong>Give your bots a goal. Let them hand off work and bring decisions back to you.</strong></p>
-<p align="center">
-  <a href="https://github.com/zuquanzhi/botarch/actions/workflows/ci.yml"><img src="https://github.com/zuquanzhi/botarch/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.22%2B-087AA1" alt="Go 1.22+"></a>
-  <a href="docs/runner.md"><img src="https://img.shields.io/badge/Python-3.11%2B-366A96" alt="Python 3.11+"></a>
-  <a href="migrations"><img src="https://img.shields.io/badge/PostgreSQL-16-335B82" alt="PostgreSQL 16"></a>
+  <img src="assets/hero.svg" alt="BotArch · Many goals. One team of bots." width="100%">
 </p>
 <p align="center">
-  <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a>
+  <a href="#quickstart"><strong>Quickstart</strong></a> &nbsp;·&nbsp; <a href="#offline">Offline tour</a> &nbsp;·&nbsp; <a href="docs/runner.md">Adapters</a> &nbsp;·&nbsp; <a href="docs/api.md">API</a><br>
+  <sub><b>English</b>　/　<a href="README.zh-CN.md">简体中文</a>　/　<a href="README.ja.md">日本語</a></sub>
 </p>
-<p align="center"><a href="#quickstart">Quickstart</a> · <a href="docs/runner.md">Connect a bot</a> · <a href="docs/coordination.md">Coordination</a> · <a href="docs/api.md">HTTP API</a></p>
 
-**BotArch is a self-hosted scheduler for long-running goals.** Several bots can advance one goal, and one specialist can serve several goals. The Go service matches work to capabilities, priority and available capacity. PostgreSQL keeps the reasons, results, decisions and attempts.
+**BotArch is a self-hosted scheduler for teams of specialized bots.** A researcher finds a problem, a developer proposes a fix, and a writer drafts the guide. When several goals need the same bot, BotArch matches work to its skills, priority and available capacity.
 
-> **“Help more people use this open source project.”** A researcher finds where new users get stuck. A developer proposes a fix. A writer turns that fix into a quickstart. The coordinator reports back, and the goal stays `active`.
-
-![BotArch workspace with two specialist results and a writing proposal waiting for approval](assets/workspace.png)
+Step away from the conversation. When you return, you can see what changed, what got stuck and what needs your decision.
 
 ## Quickstart
 
-Use Bash, Go 1.22+, Python 3.11+ (`python3`) and Docker on a POSIX host such as Linux, macOS or WSL. The demo uses real PostgreSQL 16 and four simulated local bots. No model keys or online accounts are needed.
+Let BotArch review its own repository. Can a new user find the first step and a place to give feedback?
 
 ```bash
 git clone https://github.com/zuquanzhi/botarch.git
 cd botarch
-bash scripts/demo.sh --workspace
+bash scripts/demo.sh --workspace .
 ```
 
-1. Open the printed loopback URL and enter the temporary admin token. The workspace supports English, Simplified Chinese and Japanese. Reloading ends the browser session.
-2. Inspect the research and coding results. The example authorized just those two capabilities for two automatic steps. Select **Approve once** to let the writer continue, or **Decline** and explain why.
-3. Choose **Follow up** after the report, or add another goal to see the team share its time. The example bots follow a fixed onboarding scenario.
-4. Press Enter or Ctrl+C in the original terminal to remove the temporary database, processes and credentials. To keep your work, [start a persistent workspace](docs/runner.md).
+Open the local URL and enter the temporary token printed in your terminal. Two specialists have checked the project in parallel. Choose **Approve once** to have a writer draft a usability test, or decline and keep both findings. Nothing gets published.
 
-## How work moves
+Use Bash, Go 1.22+, Python 3.11+ and Docker on Linux, macOS or WSL. Only nine yes/no indicators are passed to the review team. No model keys are required. Press Enter to remove the temporary workspace.
 
-| What happens | How BotArch responds |
+<a name="offline"></a>
+
+> **Try it offline.** [Download the project ZIP](https://github.com/zuquanzhi/botarch/archive/refs/heads/main.zip), extract it and open [`docs/try.html`](docs/try.html) to replay both decisions. With Python alone, `python3 examples/review.py .` checks a local repository.
+
+## What you can do
+
+![A research finding and a proposed fix lead to a writing task awaiting approval](assets/workspace.png)
+
+- **Work across tools.** A coordinator can dispatch independent steps in parallel and review them together. Mix local commands, isolated containers, MCP tools, A2A services and chat endpoints on the same team.
+- **Pick up where you left off.** A worker can report a blocker or take over an expired lease. PostgreSQL preserves progress, attempts and pending decisions across service restarts.
+- **Keep control.** Choose which bots may participate, which capabilities always need review and how much work to authorize. Memory and text files are private by default, with versioned sharing and revocation.
+
+## Bring your own team
+
+[Start a persistent workspace](docs/runner.md) to keep your goals and identities. Begin with the [local rules team](examples/review.toml), then replace individual workers with executors you trust. To review another project, replace the final `.` in the quickstart with its directory.
+
+| I want to… | Start here |
 | --- | --- |
-| Two goals need the same specialist | An idle bot takes the highest-priority eligible work. Processes sharing an identity share one live slot. Other bots can work concurrently. |
-| A specialist finishes | The result and the next coordinator turn commit together. The coordinator can delegate, ask a question or report progress. |
-| A specialist lacks information | It can [report a blocker](docs/coordination.md#when-a-specialist-cannot-finish) and return control to the coordinator. The step earns no completion credit. |
-| A proposal involves a cost, permission, change of direction, external action or irreversible step | Declared risks go to the inbox. Only routine work within your allowlist and remaining step limit can proceed automatically. Review is the default. |
-| A worker stops responding | Another eligible bot can reclaim ordinary work after expiry. A once-approved step needs a human check before retry or skip. Late writes receive `409`. |
-| The coordinator stops responding | An optional backup can take a turn after its lease expires or it waits two minutes. Only select a backup you trust with the same goal context. |
-| The service restarts | The API reads the timeline and pending decisions from PostgreSQL. Pausing prevents new claims. Only the owner closes the goal. |
+| Follow up on a goal or schedule its next review | [Coordination](docs/coordination.md) |
+| Connect a bot and set permissions and limits | [Worker guide](docs/runner.md) |
+| Claim work and send progress from my own code | [HTTP API](docs/api.md) |
+| Reproduce contention, takeover and restart recovery | [Two authenticated scenarios](docs/api.md#verification) |
 
-## Bring your bots
+The control plane listens on loopback. Cost units are configured estimates. Providers determine actual charges. Retried work can repeat external effects, so enforce idempotency at the executor. Hermes has only passed [simulated CLI checks](docs/hermes-smoke.md).
 
-The [team file](examples/team.toml) can mix local executables, structured JSON, webhooks and Chat Completions-compatible endpoints. Use interactive `manual` mode for tools that need a human relay. The control plane listens on loopback. Forwarding work to remote HTTPS destinations requires explicit opt-in.
+---
 
-With a [persistent service and workers](docs/runner.md) running, you can also create a goal in the terminal. This example expects one ready coordinator. With multiple candidates, choose `--lead ID` and optionally `--backup ID`.
+[Contribute](CONTRIBUTING.md)　·　[Share first-run feedback](https://github.com/zuquanzhi/botarch/issues/new?template=first-run.yml)　·　[Test locally](docs/api.md#verification)　·　[MIT](LICENSE)
 
-```bash
-python3 botarch.py goal "Make setup easier for a new user" \
-  --priority 10 --auto research coding --limit 2 --chat
-```
-
-Leave the conversation with Ctrl+C. Use `python3 botarch.py goals` to find the goal, `python3 botarch.py chat ID` to return, or open the web inbox to review decisions across goals.
-
-## Verify it yourself
-
-```bash
-bash scripts/demo.sh
-```
-
-By default this starts disposable PostgreSQL. To use an existing test database without Docker, set `BOTARCH_TEST_DATABASE_URL` to a PostgreSQL URL with permission to create schemas. Each scenario runs in isolation. The automated demos use two-second leases. The service default stays at 30 seconds.
-
-- [Two goals, two bots](demo.py) exercises deterministic priority, concurrent claims, takeover and stale-token rejection. Fixed client rules add the follow-ups. After restart, the API must return two active goals, four results and five attempts.
-- [Four-bot handoff](tests/team_demo.py) restarts the API while writing approval is pending. The writer and coordinator then finish the round. Assertions check all three specialist results and the chain of source items.
-- [CI](.github/workflows/ci.yml) also covers upgrades, Go race detection, independent worker processes, simulated HTTP adapters and Chrome interactions. See [verification commands](docs/api.md#verification).
-
-## Scope
-
-BotArch assumes one trusted workspace. Automatic work relies on the coordinator's declared risk and the capabilities you authorize. Step limits do not cap spending. Restrict tools at the executor and make external effects idempotent. BotArch does not import private chats. The example uses deterministic rules. Planning quality depends on the coordinator you connect. **Live Hermes inference remains unverified.** The offline suite uses a simulated CLI.
-
-[Coordinator contract](docs/coordination.md) · [Workers and credentials](docs/runner.md) · [HTTP API](docs/api.md) · [Hermes smoke guide](docs/hermes-smoke.md)
+[![CI](https://github.com/zuquanzhi/botarch/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zuquanzhi/botarch/actions/workflows/ci.yml)

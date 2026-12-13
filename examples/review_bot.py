@@ -39,9 +39,8 @@ def draft(findings):
 if __name__ == "__main__":
     job = json.load(sys.stdin)
     role = job["capability"]
-    data = json.loads(job["instruction"])
     if role == "feedback.draft":
-        out = {"draft": draft(data)}
+        out = {"draft": draft(job["instruction"].splitlines()[1:])}
     else:
-        out = evaluate(role, data)
+        out = evaluate(role, json.loads(job["instruction"]))
     print(json.dumps(out, ensure_ascii=False))

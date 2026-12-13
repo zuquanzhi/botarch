@@ -324,11 +324,37 @@ async function exercise(browser) {
   console.log("Verified login, handoffs, decisions, lease recovery, safe text, languages, mobile layout, portfolio, policy, messages, memory, files and schedules.");
 }
 
+async function offlineTour(browser) {
+  const source = require("node:url").pathToFileURL(require("node:path").resolve("docs/try.html")).href;
+  const page = await browser.newPage({ offline: true, locale: "zh-CN", viewport: { width: 380, height: 780 } });
+  page.setDefaultTimeout(4000);
+  const requests = [], failures = [];
+  page.on("request", req => { if (req.url() !== source) requests.push(req.url()); });
+  page.on("pageerror", err => failures.push(err.message));
+  await page.goto(source);
+  assert.equal(await page.locator("#lang").inputValue(), "zh");
+  for (const lang of ["en","zh","ja"]) {
+    await page.locator("#lang").selectOption(lang);
+    await page.locator("#approve").click();
+    const accepted = await page.locator("#outcome").innerText();
+    assert.ok(accepted.length > 20);
+    await page.locator("#reset").click();
+    await page.locator("#decline").click();
+    assert.notEqual(await page.locator("#outcome").innerText(), accepted);
+    await page.locator("#reset").click();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  }
+  assert.deepEqual(requests, []);
+  assert.deepEqual(failures, []);
+  await page.close();
+  console.log("Verified offline replay with no network requests in all three languages.");
+}
+
 (async () => {
   const browser = await chromium.launch({
     executablePath: process.env.BOTARCH_CHROME, headless: true,
     args: ["--disable-background-networking"],
   });
-  try { await exercise(browser); }
+  try { await exercise(browser); await offlineTour(browser); }
   finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

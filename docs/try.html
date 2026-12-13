@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<title>BotArch · Offline tour</title>
+<style>
+:root{color-scheme:light dark;--bg:#f3f6fb;--sheet:white;--ink:#102645;--muted:#536884;--rule:#dae3ef;--accent:#1965d4;--chip:#e8f1ff;--green:#007960;--mint:#dff7ee;--amber:#99520c;--cream:#fff3d8}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--bg);font:15px/1.55 system-ui,"Segoe UI",sans-serif}
+header{background:#0c1c36;color:white}
+main,.bar{width:min(940px,92%);margin:auto}
+.bar,.line,.actions,.badge{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.bar{min-height:68px;padding:12px 0}
+.bar b{font-size:20px;letter-spacing:-.6px;display:flex;align-items:center;gap:4px}
+.bar span{color:#bfd3f5;font-size:13px}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(24px,4vw,37px);line-height:1.2;letter-spacing:-1px}
+h2{font-size:19px;line-height:1.4}
+h3{font-size:18px}
+p{color:var(--muted);white-space:pre-line}
+main{padding:40px 0 62px}
+main>p{margin:14px 0 26px}
+select,button{font:inherit;color:inherit;background:var(--sheet);border:1px solid var(--rule);border-radius:9px;padding:9px 15px;cursor:pointer}
+select{margin-left:auto;font-size:13px;background:#172e50;color:#fff;border-color:#466083;padding:6px}
+button{font-weight:600}
+button:hover{filter:brightness(.94)}
+button.primary{color:white;background:#1b64cf;border-color:#1b64cf}
+:focus-visible{outline:3px solid #68a4ff;outline-offset:3px}
+.badge{background:var(--mint);color:var(--green);font-size:12px;font-weight:650;padding:4px 10px;border-radius:14px}
+.stage{font-size:12px;font-weight:650;text-transform:uppercase;letter-spacing:1.4px;color:var(--accent)}
+article,section{border-radius:16px;background:var(--sheet);border:1px solid var(--rule);padding:22px}
+article{display:grid;gap:8px;box-shadow:0 3px 16px #162d5505}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:10px}
+.num{margin-left:auto;font-weight:650;color:var(--green)}
+code{border-radius:5px;background:var(--chip);color:var(--accent);padding:3px 7px;font-size:13px}
+.join{width:50%;height:22px;border:solid var(--rule);border-width:0 2px 2px;margin:0 auto;border-radius:0 0 12px 12px}
+.join+div{height:20px;width:2px;background:var(--rule);margin:auto}
+section{display:grid;gap:14px;padding:26px}
+section .badge{background:var(--cream);color:var(--amber)}
+section.done .badge{background:var(--mint);color:var(--green)}
+.actions{margin-top:6px}
+#outcome{color:var(--ink);padding:16px;border-radius:9px;background:var(--bg)}
+details{margin-top:18px;font-size:13px;color:var(--muted)}
+summary{cursor:pointer}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}
+small{font-size:13px;color:var(--muted)}
+[hidden]{display:none!important}
+@media(max-width:600px){main{padding:22px 0}.grid{grid-template-columns:1fr;gap:9px}.join{display:none}article,section{padding:16px}body{font-size:14px}.bar{gap:7px}.bar span{font-size:11px}.line{gap:7px}.actions{gap:8px}button{padding:9px 12px}}
+@media(prefers-color-scheme:dark){:root{--bg:#091529;--sheet:#12233d;--rule:#2d4362;--ink:#eaf2ff;--muted:#b0c3dc;--accent:#92baff;--chip:#17396b;--mint:#113d36;--green:#70e4bf;--cream:#4e351c;--amber:#ffca74}}
+</style>
+</head>
+<body>
+<header><div class="bar">
+<b><svg width="38" height="38" viewBox="0 0 128 128" fill="none" stroke-linecap="round" aria-hidden="true"><path d="M30.5 99V63.5a33.5 35 0 0 1 67 0V99" stroke="#DAE9FC" stroke-width="10"/><path d="M52 99V77.5C52 64 69 50 86 61" stroke="#63A7FF" stroke-width="9"/><circle cx="86" cy="61" r="6.2" fill="#63A7FF"/></svg>BotArch</b>
+<span data-t="tour"></span><select id="lang" aria-label="Language"><option value="en">English</option><option value="zh">简体中文</option><option value="ja">日本語</option></select>
+</div></header>
+<main>
+<div class="line"><h1 id="title"></h1><span class="badge" data-t="active"></span></div>
+<p data-t="intro"></p>
+<div class="stage" data-t="parallel"></div>
+<div class="grid">
+<article><div class="line"><code>docs.audit</code><span class="num"></span></div><h3 data-t="docs"></h3><p data-t="docdetail"></p></article>
+<article><div class="line"><code>community.audit</code><span class="num"></span></div><h3 data-t="community"></h3><p data-t="communitydetail"></p></article>
+</div>
+<div class="join"></div><div></div>
+<section aria-live="polite">
+  <div class="line"><code id="role"></code><span class="badge" id="status"></span></div>
+  <h2 id="question"></h2>
+  <p id="why"></p><p id="outcome" hidden></p>
+  <div class="actions">
+    <button id="approve" class="primary" data-t="approve"></button>
+    <button id="decline" data-t="decline"></button>
+    <button id="reset" hidden data-t="reset"></button>
+  </div>
+  <small data-t="local"></small>
+</section>
+<details><summary data-t="evidence"></summary><pre id="raw"></pre></details>
+<noscript>Enable JavaScript to explore this local recording.</noscript>
+</main>
+<script id="trace" type="application/json">{
+  "title": "Help more people try this project",
+  "status": "active",
+  "plan": [
+    "Check the first run and contribution path",
+    "Draft a tester brief",
+    "Review the next change"
+  ],
+  "checks": [
+    {
+      "role": "docs.audit",
+      "result": {
+        "checked": 5,
+        "missing": [],
+        "summary": "All listed indicators were found for docs.audit."
+      }
+    },
+    {
+      "role": "community.audit",
+      "result": {
+        "checked": 4,
+        "missing": [],
+        "summary": "All listed indicators were found for community.audit."
+      }
+    }
+  ],
+  "proposal": {
+    "plan": [
+      "Check the first run and contribution path",
+      "Draft a tester brief",
+      "Review the next change"
+    ],
+    "risk": "routine",
+    "action": "delegate",
+    "reason": "Turn the two findings into one local usability check. Do not publish.",
+    "capability": "feedback.draft",
+    "instruction": "Draft a first-run test from these observations.\nAll listed indicators were found for docs.audit.\nAll listed indicators were found for community.audit."
+  },
+  "draft": "Local adoption review\n- All listed indicators were found for docs.audit.\n- All listed indicators were found for community.audit.\nFirst-run test: Ask a new user to explain the project, start the example and find the first result. Record where they stop, the exact confusing step and whether they would try it again. Keep credentials, private data and raw logs out of feedback.",
+  "report": "Local adoption review\n- All listed indicators were found for docs.audit.\n- All listed indicators were found for community.audit.\nFirst-run test: Ask a new user to explain the project, start the example and find the first result. Record where they stop, the exact confusing step and whether they would try it again. Keep credentials, private data and raw logs out of feedback.\nReview the changes with a first-time user, then submit a fresh snapshot. Nothing was sent.",
+  "declined": "Stopped after the owner declined. Keep the two findings only."
+}</script>
+<script>
+const trace = JSON.parse(document.getElementById("trace").textContent);
+const copy = {
+  tour:["Offline tour","离线体验","オフライン体験"],
+  title:[trace.title,"让更多人愿意试用这个项目","このプロジェクトを試す人を増やす"],
+  active:["Active","进行中","進行中"],
+  intro:["Your coordinator sent two specialists to check BotArch. They received nine yes/no indicators. No files or credentials were shared.","总 Bot 安排两位专业 Bot 检查 BotArch。它们只收到九个是非判断，未收到项目文件或凭据。","調整役が 2 つの専門ボットに調査を依頼しました。渡されたのは 9 項目の真偽値のみです。"],
+  parallel:["Parallel checks","并行检查","並行調査"],
+  docs:["Can a newcomer get started?","新人能顺利开始吗？","初めての人が試せるか"],
+  docdetail:["README, quickstart, command example, preview and verification instructions found.","找到了 README、快速开始、命令示例、预览和验证说明。","README、導入手順、実行例、プレビュー、確認方法が見つかりました。"],
+  community:["Can a user contribute?","用户能参与贡献吗？","利用者が参加できるか"],
+  communitydetail:["License, contribution guide, feedback form and CI configuration found.","找到了许可证、贡献指南、反馈表和持续集成配置。","ライセンス、参加ガイド、フィードバック用フォーム、CI 設定が見つかりました。"],
+  pending:["Approval needed","等待审批","承認待ち"],
+  prompt:["Draft a usability test from the two findings?","根据两份检查结果起草试用提纲？","調査をもとに利用テストの案を作成しますか？"],
+  reason:["Only the two checks were preauthorized. The writer needs your approval for this attempt.","只有前两项检查获得了预授权，写作 Bot 需要你批准本次执行。","事前承認済みなのは 2 件の調査だけです。執筆には今回の承認が必要です。"],
+  approve:["Approve once","仅批准本次","今回のみ承認"],
+  decline:["Decline","拒绝","却下"],
+  reset:["Try the other decision","重试另一种选择","別の選択を試す"],
+  approved:["Draft ready","提纲已完成","作成済み"],
+  declined:["Declined","已拒绝","却下済み"],
+  done:["A new result has been saved","已保存一份新成果","新しい成果が保存されました"],
+  declinedTitle:["The two original findings are still available","两份原始结果仍然保留","2 件の調査結果はそのまま残ります"],
+  next:["The coordinator reported back. The goal remains active for your next review.","总 Bot 已提交阶段报告，目标保持进行中，方便下一轮复查。","調整役が報告しました。目標は次の確認に向けて進行中のままです。"],
+  report:[trace.report.split("First-run test: ").at(-1),"让一位新用户说明项目用途，启动示例并找到第一份结果。记录他们卡在哪里、哪条说明令人困惑、是否愿意再次试用。反馈请勿包含凭据、私人信息或原始日志。\n\n根据试用情况调整后，再提交新快照。没有对外发送内容。","新規利用者にプロジェクトの目的を説明し、例を起動して最初の成果を探してもらいます。つまずいた箇所、分かりにくかった説明、また使いたいかを記録します。認証情報、個人情報、生のログは含めません。\n\n改善後に新しいスナップショットで再確認します。外部への送信はありません。"],
+  stop:[trace.declined,"用户拒绝后已停止，只保留两项检查结果。","却下したため作業を止め、調査結果だけを残しました。"],
+  local:["Recorded with local workers and PostgreSQL. These buttons only replay a run. Nothing is sent or stored.","取自本地工作进程和 PostgreSQL 的验收记录。按钮仅回放结果，不发送或保存数据。","ローカルワーカーと PostgreSQL による検証の記録です。再生のみで送信や保存はしません。"],
+  evidence:["See the original API excerpts","查看原始 API 摘录","元の API 抜粋を見る"]
+};
+const get=id=>document.getElementById(id);
+let selection="";
+get("lang").value=({"zh":"zh","ja":"ja"})[navigator.language.split("-")[0]] || "en";
+get("raw").textContent=JSON.stringify(trace,null,2);
+get("role").textContent=trace.proposal.capability;
+document.querySelectorAll(".num").forEach((node,i)=>{
+  const {checked,missing}=trace.checks[i].result;
+  node.textContent=(checked-missing.length)+" / "+checked;
+});
+function show(next) {
+  selection=next;
+  const index=["en","zh","ja"].indexOf(get("lang").value);
+  document.documentElement.lang=["en","zh-CN","ja"][index];
+  const t=id=>copy[id][index];
+  document.querySelectorAll("[data-t]").forEach(node=>node.textContent=t(node.dataset.t));
+  get("title").textContent=t("title");
+  get("status").textContent=t(next || "pending");
+  get("question").textContent=t(next ? next==="approved" ? "done" : "declinedTitle" : "prompt");
+  get("why").textContent=t(next ? "next" : "reason");
+  get("outcome").textContent=next ? t(next==="approved" ? "report" : "stop") : "";
+  get("outcome").hidden=get("reset").hidden=!next;
+  get("approve").hidden=get("decline").hidden=!!next;
+  document.querySelector("section").classList.toggle("done",!!next);
+}
+get("lang").onchange=()=>show(selection);
+get("approve").onclick=()=>show("approved");
+get("decline").onclick=()=>show("declined");
+get("reset").onclick=()=>show("");
+show("");
+</script>
+</body>
+</html>

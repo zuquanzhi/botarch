@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1440 404" width="1440" height="404" role="img" aria-labelledby="title desc">
+  <title id="title">BotArch</title>
+  <desc id="desc">A project and a reading goal share research, development and writing bots through one coordinator.</desc>
+  <defs>
+    <linearGradient id="sky" y2="1" x2="1">
+      <stop stop-color="#081323"/><stop offset="1" stop-color="#0c1e40"/>
+    </linearGradient>
+    <radialGradient id="aura">
+      <stop stop-color="#1867ea" stop-opacity=".47"/><stop offset="1" stop-color="#185ef0" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="deep">
+      <stop stop-color="#5c47dc" stop-opacity=".37"/><stop offset="1" stop-color="#463ec5" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glass" x2=".2" y2="1">
+      <stop stop-color="#224171"/><stop offset="1" stop-color="#0b1d3c"/>
+    </linearGradient>
+    <linearGradient id="core" x2=".25" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#dfeeff"/>
+    </linearGradient>
+    <linearGradient id="grid" x1=".28">
+      <stop stop-color="white" stop-opacity="0"/><stop offset=".48" stop-color="white"/>
+    </linearGradient>
+    <pattern id="dots" width="25" height="25" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="2" r="1.25" fill="#9cbef8" opacity=".26"/>
+    </pattern>
+    <mask id="fade"><rect width="1440" height="404" fill="url(#grid)"/></mask>
+    <clipPath id="edge"><rect width="1440" height="404" rx="24"/></clipPath>
+    <g id="node">
+      <rect x="-46" y="-43" width="92" height="92" rx="24" fill="#020d27" opacity=".35"/>
+      <rect x="-45" y="-45" width="90" height="90" rx="24" fill="url(#glass)" stroke="#7594cb" stroke-opacity=".6" stroke-width="1.5"/>
+      <rect x="-40" y="-40" width="80" height="80" rx="20" fill="none" stroke="#8eaff0" stroke-opacity=".09"/>
+    </g>
+    <path id="upper" d="M705 122H843C928 122 895 188 980 188H1040C1170 188 1120 75 1240 75H1310"/>
+    <path id="lower" d="M705 282H850C923 282 909 216 980 216H1055C1160 216 1128 329 1240 329H1310"/>
+    <path id="middle" d="M815 136C895 136 885 202 965 202H1310"/>
+    <path id="shared" d="M815 268C890 268 891 202 965 202H1040C1160 202 1135 89 1242 89H1310"/>
+    <style>
+      .flow {stroke-dasharray: .06 .94; stroke-width: 5; stroke: #fff; opacity: .95}
+      @media (prefers-reduced-motion: no-preference) {
+        .flow {animation: pass 5s linear infinite}
+        .b {animation-delay: -2.1s} .c {animation-delay: -3.6s}
+      }
+      @keyframes pass {to {stroke-dashoffset: -1}}
+    </style>
+  </defs>
+  <g clip-path="url(#edge)">
+    <rect width="1440" height="404" fill="url(#sky)"/>
+    <ellipse cx="975" cy="124" rx="630" ry="380" fill="url(#aura)"/>
+    <ellipse cx="1310" cy="416" rx="480" ry="325" fill="url(#deep)"/>
+    <rect width="1440" height="404" fill="url(#dots)" mask="url(#fade)"/>
+    <g fill="none" stroke="#8fb6ff" opacity=".14" stroke-width="1.5">
+      <path d="M582-8H766Q846-8 846 62T934 132H1096Q1195 132 1195 30V-12"/>
+      <path d="M685 410H759Q864 410 864 342V324Q864 269 928 269H1080Q1195 269 1195 386V416"/>
+      <path d="M737 50H892Q957 50 957 106V293Q957 348 1008 348H1058Q1116 348 1116 416"/>
+      <circle cx="1041" cy="202" r="169" stroke-dasharray="3 9"/>
+    </g>
+    <g fill="none" stroke-linecap="round" stroke-width="3.5">
+      <path d="M675 122H823M675 282H823M1310 75H1450M1310 202H1450M1310 329H1450" stroke="#8ba6ec" opacity=".32"/>
+      <use xlink:href="#upper" stroke="#54bcff"/>
+      <use xlink:href="#lower" stroke="#4ae5cc"/>
+      <use xlink:href="#middle" stroke="#779bff"/>
+      <use xlink:href="#shared" stroke="#8b8bff"/>
+      <path class="flow" pathLength="1" d="M777 122H843C928 122 895 188 980 188H1040C1170 188 1120 75 1240 75H1310"/>
+      <path class="flow b" pathLength="1" d="M777 282H850C923 282 909 216 980 216H1055C1160 216 1128 329 1240 329H1310"/>
+      <path class="flow c" pathLength="1" d="M815 136C895 136 885 202 965 202H1310"/>
+    </g>
+    <g fill="#8daffe"><circle cx="676" cy="122" r="4"/><circle cx="676" cy="282" r="4"/></g>
+    <g stroke-width="4.2" stroke-linejoin="round" stroke-linecap="round" fill="none">
+      <g transform="translate(776 122)">
+        <use xlink:href="#node"/>
+        <path d="M-17-12H17Q22-12 22-7V13Q22 18 17 18H-17Q-22 18-22 13V-7Q-22-12-17-12ZM-9-12V-16Q-9-20-5-20H5Q9-20 9-16V-12M-21-1Q0 9 21-1M0 1V7" stroke="#79cafe"/>
+      </g>
+      <g transform="translate(776 282)">
+        <use xlink:href="#node"/>
+        <path d="M0-13Q-10-20-22-16V15Q-10 11 0 18Q10 11 22 15V-16Q10-20 0-13V17" stroke="#62e7cf"/>
+      </g>
+      <g transform="translate(1310 75)" stroke="#9ad6ff">
+        <use xlink:href="#node" stroke="none"/><circle cx="-4" cy="-4" r="15.5"/><path d="M7 7 21 21"/>
+      </g>
+      <g transform="translate(1310 202)" stroke="#b1c2ff">
+        <use xlink:href="#node" stroke="none"/><path d="M-12-12-23 0-12 12M12-12 23 0 12 12M5-19-5 19"/>
+      </g>
+      <g transform="translate(1310 329)" stroke="#87e9d7">
+        <use xlink:href="#node" stroke="none"/><path d="M-18 7 8-19Q11-22 14-19L20-13Q23-10 20-7L-6 19-21 22ZM3-14 15-2M5 20H21"/>
+      </g>
+    </g>
+    <g transform="translate(1041 202)">
+      <circle r="111" fill="#507af4" fill-opacity=".08" stroke="#a9cdff" stroke-opacity=".3"/>
+      <circle r="92" fill="#518dff" fill-opacity=".15" stroke="#90ccff" stroke-opacity=".56"/>
+      <rect x="-72" y="-65" width="144" height="144" rx="41" fill="#071c57" opacity=".45"/>
+      <rect x="-72" y="-72" width="144" height="144" rx="41" fill="url(#core)" stroke="#fff" stroke-width="2"/>
+      <g transform="scale(1.18) translate(-64 -64)" stroke-linecap="round" fill="none">
+        <path d="M30.5 99V63.5a33.5 35 0 0 1 67 0V99" stroke="#162C48" stroke-width="10"/>
+        <path d="M52 99V77.5C52 64 69 50 86 61" stroke="#226DD9" stroke-width="9"/>
+        <circle cx="86" cy="61" r="6.2" fill="#226DD9"/>
+      </g>
+    </g>
+    <g font-family="Inter,Segoe UI,Arial,sans-serif">
+      <text x="77" y="222" fill="#fff" font-size="136" letter-spacing="-4" font-weight="700">Bot<tspan dx="3">Arch</tspan></text>
+      <text x="86" y="291" fill="#c6dbfa" font-size="38" letter-spacing="-.9">Many goals. One team of bots.</text>
+    </g>
+  </g>
+</svg>

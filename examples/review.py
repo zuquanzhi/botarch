@@ -68,7 +68,7 @@ def submit(args, facts):
             raise ValueError("Select a goal created by this review team")
         client.call(f"goals/{args.follow}/messages", {"report_id":goal["items"][-1]["id"],"message":body},204)
         return args.follow
-    return client.call("goals", dict(kind="work",title="Improve the first experience of this open source project",
+    return client.call("goals", dict(kind="work",title="Help more people try this project",
         constraints=body,success_criteria="New users can identify and try the first action, then provide feedback.",
         coordinator_id=lead,worker_ids=list(members.values()),auto_capabilities=list(CHECKS),auto_limit=2),201)["id"]
 

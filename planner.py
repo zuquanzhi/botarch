@@ -64,7 +64,7 @@ def project_review(facts, steps, history, active):
                       "\nReview the changes with a first-time user, then submit a fresh snapshot. Nothing was sent.", plan)
     if all(cap in evidence for cap in audit):
         findings = [summary(evidence[cap], 800) for cap in audit]
-        return dict(delegate("feedback.draft", json.dumps(findings, ensure_ascii=False),
+        return dict(delegate("feedback.draft", "Draft a first-run test from these observations.\n" + "\n".join(findings),
                              "Turn the two findings into one local usability check. Do not publish."), plan=plan)
     return report("A reviewer could not finish. Check the recorded attempts and submit a fresh snapshot.", plan)
 
