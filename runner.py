@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 import select
 import selectors
 import signal
@@ -21,6 +22,21 @@ from bridge import COORDINATOR, check_endpoint
 
 SMOKE_CODE = "BOTARCH-SMOKE-2026"
 SMOKE_PROMPT = "Return exactly " + SMOKE_CODE
+HTTP_MODES = ("webhook", "chat", "a2a")
+STRUCTURED = HTTP_MODES + ("json", "planner", "mcp", "container")
+
+
+def valid_image(value):
+    return isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9./_:@-]{0,240}", value)
+
+
+def isolated_args(image, cid):
+    if not valid_image(image):
+        raise ValueError("invalid image")
+    return ["docker", "run", "--rm", "--pull=never", "-i", "--cidfile", str(cid),
+            "--network=none", "--read-only", "--user=65534:65534", "--cap-drop=ALL",
+            "--security-opt=no-new-privileges", "--pids-limit=32", "--memory=256m", "--cpus=1",
+            "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=16m", "--workdir=/tmp", image]
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -59,7 +75,7 @@ class Worker:
         public = {k: job[k] for k in ("id", "goal_id", "kind", "source_item_id", "capability",
                                       "instruction", "reason", "context", "branch_index",
                                       "messages", "memory", "artifacts") if k in job}
-        structured = self.opts.mode in ("json", "webhook", "chat", "planner")
+        structured = self.opts.mode in STRUCTURED
         turn = job.get("kind") == "coordination"
         prompt = job["instruction"]
         if structured or turn:
@@ -114,9 +130,15 @@ class Worker:
         end = time.monotonic() + self.opts.timeout
         with tempfile.TemporaryDirectory() as cwd, tempfile.TemporaryFile() as stdin:
             env = {"PATH": os.defpath, "HOME": cwd, "LANG": "C.UTF-8"}
+            if self.opts.mode == "container":
+                cid = Path(cwd) / "container-id"
+                args = isolated_args(self.opts.image, cid)
             if self.opts.mode == "planner":
                 args = [sys.executable, "-I", "-B", str(Path(__file__).resolve().with_name("planner.py"))]
-            if self.opts.mode in ("webhook", "chat"):
+            if self.opts.mode == "mcp":
+                args = [sys.executable, "-I", "-B", str(Path(__file__).resolve().with_name("mcp_client.py")),
+                        str(self.opts.executable), self.opts.tool]
+            if self.opts.mode in HTTP_MODES:
                 args = [sys.executable, "-I", "-B", str(Path(__file__).resolve().with_name("bridge.py")),
                         self.opts.mode, self.opts.endpoint, self.opts.model or "",
                         "yes" if self.opts.allow_remote else "no", str(self.opts.timeout)]
@@ -176,6 +198,13 @@ class Worker:
                     pass
                 child.wait()
                 child.stdout.close()
+                if self.opts.mode == "container" and cid.is_file():
+                    # The Docker client can die on timeout while its container
+                    # is still running. Only target this invocation's full ID.
+                    value = cid.read_text(encoding="ascii").strip()
+                    if re.fullmatch("[a-f0-9]{64}", value):
+                        subprocess.run(["docker", "kill", value], env=env, stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL, timeout=5)
 
 
 def heartbeat(expiry):
@@ -208,7 +237,9 @@ def main():
     who.add_argument("--identity", type=Path, help="Private JSON file from botarch.py register")
     parser.add_argument("--executable", type=Path)
     parser.add_argument("--mode", choices=["stdin", "json", "hermes", "deepseek-smoke",
-                                           "chat", "webhook", "manual", "planner"], default="stdin")
+                                           "chat", "webhook", "manual", "planner", "a2a", "mcp", "container"], default="stdin")
+    parser.add_argument("--tool", help="Configured MCP tool accepting {job: ...}")
+    parser.add_argument("--image", help="Local Docker image with a JSON entrypoint")
     parser.add_argument("--endpoint", help="Fixed webhook or Chat Completions URL")
     parser.add_argument("--model", help="Model name for chat mode")
     parser.add_argument("--allow-remote", action="store_true", help="Allow forwarding assigned jobs to this HTTPS endpoint")
@@ -235,9 +266,13 @@ def main():
         parser.error(str(exc))
     if not (opts.bot > 0 and 0 < opts.timeout <= 3600 and 0 < opts.backoff <= 3600):
         parser.error("invalid bot ID, timeout or backoff")
-    if opts.report_blockers and opts.mode not in ("json", "webhook"):
-        parser.error("--report-blockers requires json or webhook mode")
-    if opts.mode in ("webhook", "chat"):
+    if opts.report_blockers and opts.mode not in ("json", "webhook","mcp","a2a","container"):
+        parser.error("--report-blockers requires a structured specialist")
+    if (opts.mode == "mcp") != bool(opts.tool) or (opts.tool and not re.fullmatch(r"[\w.-]{1,128}",opts.tool)):
+        parser.error("provide a fixed --tool only in MCP mode")
+    if (opts.mode == "container") != bool(opts.image) or (opts.image and not valid_image(opts.image)):
+        parser.error("provide a local --image only in container mode")
+    if opts.mode in HTTP_MODES:
         if opts.executable or not opts.endpoint or (opts.mode == "chat") != bool(opts.model):
             parser.error("provide --endpoint and, for chat only, --model without --executable")
         if adapter_token and adapter_token in (admin, token):
@@ -248,9 +283,9 @@ def main():
             parser.error(str(exc))
     elif opts.endpoint or opts.model or opts.allow_remote:
         parser.error("HTTP settings require webhook or chat mode")
-    elif opts.mode == "planner":
+    elif opts.mode in ("planner", "container"):
         if opts.executable:
-            parser.error("planner uses the built-in local rules")
+            parser.error("this mode does not accept --executable")
     elif opts.mode == "manual":
         if opts.executable or not opts.once or not sys.stdin.isatty():
             parser.error("manual mode requires an interactive terminal and --once, without --executable")

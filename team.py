@@ -13,12 +13,11 @@ from types import SimpleNamespace
 
 import botarch
 from bridge import check_endpoint
-from runner import identity
+from runner import HTTP_MODES, identity, valid_image
 
 
 RUNNER = Path(__file__).resolve().with_name("runner.py")
-HTTP_MODES = ("webhook", "chat")
-PROCESS_MODES = ("stdin", "json", "hermes")
+PROCESS_MODES = ("stdin", "json", "hermes", "mcp", "container")
 
 
 def load_team(path, allow_remote=False):
@@ -45,7 +44,7 @@ def load_team(path, allow_remote=False):
             raise ValueError(f"{name} has an invalid mode")
         allowed = {"name", "capabilities", "mode", "timeout", "backoff"}
         options = ["--mode", mode]
-        if mode in ("json", "webhook"):
+        if mode in ("json", "webhook", "mcp", "container", "a2a"):
             allowed.add("report_blockers")
             if type(bot.get("report_blockers", False)) is not bool:
                 raise ValueError(f"report_blockers must be true or false for {name}")
@@ -73,11 +72,21 @@ def load_team(path, allow_remote=False):
             if "key_env" in bot and (not isinstance(bot["key_env"], str)
                                      or not re.fullmatch("BOTARCH_ADAPTER_[A-Z0-9_]+", bot["key_env"])):
                 raise ValueError(f"{name} requires a dedicated BOTARCH_ADAPTER_* key variable")
-        elif mode=="planner":
+        elif mode == "container":
+            allowed.add("image")
+            if not valid_image(bot.get("image")):
+                raise ValueError(f"{name} needs a local Docker image")
+            options += ["--image", bot["image"]]
+        elif mode == "planner":
             if caps!=["coordinate"]:
                 raise ValueError("planner requires only the coordinate capability")
         else:
             allowed.add("executable")
+            if mode == "mcp":
+                allowed.add("tool")
+                if not isinstance(bot.get("tool"), str) or not re.fullmatch(r"[\w.-]{1,128}", bot["tool"]):
+                    raise ValueError(f"{name} needs a fixed tool name")
+                options += ["--tool", bot["tool"]]
             if not isinstance(bot.get("executable"), str):
                 raise ValueError(f"{name} requires an executable")
             exe = (path.parent / bot["executable"]).resolve()

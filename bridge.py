@@ -3,6 +3,8 @@ import ipaddress
 import json
 import os
 import sys
+import time
+import uuid
 from http.client import HTTPConnection, HTTPSConnection
 from urllib.parse import urlsplit
 
@@ -62,21 +64,11 @@ def request_job(job, mode, endpoint, model, token, allow_remote, timeout):
         body = job
         # Stable across reacquisition. A receiving system must enforce deduplication.
         headers["Idempotency-Key"] = f"botarch-{job['goal_id']}-{job['id']}"
+    elif mode == "a2a":
+        return a2a(job, url, headers, timeout)
     else:
         raise ValueError("unknown bridge mode")
-    connection = HTTPSConnection if url.scheme == "https" else HTTPConnection
-    conn = connection(url.hostname, url.port, timeout=timeout)
-    try:
-        conn.request("POST", url.path or "/", json.dumps(body, ensure_ascii=False).encode(), headers)
-        with conn.getresponse() as response:
-            if response.status != 200:
-                raise ValueError("adapter request rejected")
-            raw = response.read(65537)
-            if len(raw) > 65536:
-                raise ValueError("adapter response too large")
-            data = json.loads(raw)
-    finally:
-        conn.close()
+    data = post_json(url, headers, body, timeout)
     if mode == "webhook":
         return data["result"]
     choice = data["choices"][0]
@@ -87,6 +79,65 @@ def request_job(job, mode, endpoint, model, token, allow_remote, timeout):
     if not isinstance(content, str) or not content.strip() or message.get("tool_calls"):
         raise ValueError("expected text without tool calls")
     return json.loads(content) if coordinator else {"stdout": content}
+
+
+def post_json(url, headers, body, timeout):
+    connection = HTTPSConnection if url.scheme == "https" else HTTPConnection
+    conn = connection(url.hostname, url.port, timeout=timeout)
+    try:
+        conn.request("POST", url.path or "/", json.dumps(body, ensure_ascii=False).encode(), headers)
+        with conn.getresponse() as response:
+            if response.status != 200:
+                raise ValueError("adapter request rejected")
+            raw = response.read(65537)
+            if len(raw) > 65536:
+                raise ValueError("adapter response too large")
+            return json.loads(raw)
+    finally:
+        conn.close()
+
+
+def a2a(job, url, headers, timeout):
+    """A2A 0.3 JSON-RPC. Poll an assigned task only at the trusted endpoint."""
+    deadline = time.monotonic() + timeout
+    def rpc(method, params):
+        number = uuid.uuid4().hex
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ValueError("A2A timeout")
+        data = post_json(url, headers, dict(jsonrpc="2.0", id=number, method=method, params=params), remaining)
+        if data.get("jsonrpc") != "2.0" or data.get("id") != number or "error" in data:
+            raise ValueError("invalid A2A response")
+        return data["result"]
+
+    message = dict(kind="message", role="user", messageId=uuid.uuid4().hex, parts=[dict(kind="data", data=job)])
+    result = rpc("message/send", dict(message=message, configuration=dict(blocking=True)))
+    if result.get("kind") == "message" and result.get("role") == "agent":
+        parts = result["parts"]
+    elif result.get("kind") == "task":
+        task = result["id"]
+        if not isinstance(task, str) or not task:
+            raise ValueError("invalid A2A task")
+        while result["status"]["state"] in ("submitted", "working"):
+            time.sleep(.5)
+            result = rpc("tasks/get", {"id": task})
+            if result.get("kind") != "task" or result.get("id") != task:
+                raise ValueError("unexpected A2A task")
+        if result["status"]["state"] != "completed":
+            raise ValueError("A2A task did not finish")
+        parts = [part for a in result.get("artifacts", []) for part in a["parts"]]
+        if not parts:
+            parts = result["status"].get("message", {}).get("parts", [])
+    else:
+        raise ValueError("expected an A2A task or agent message")
+    if len(parts) == 1 and parts[0].get("kind") == "data" and isinstance(parts[0].get("data"), dict):
+        return parts[0]["data"]
+    if not parts or any(p.get("kind") != "text" for p in parts):
+        raise ValueError("unsupported A2A output")
+    text = "\n".join(p["text"] for p in parts)
+    if not text.strip():
+        raise ValueError("empty A2A output")
+    return json.loads(text) if job["kind"] == "coordination" else {"stdout": text}
 
 
 if __name__ == "__main__":
