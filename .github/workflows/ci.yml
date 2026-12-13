@@ -72,5 +72,5 @@ jobs:
           bash scripts/demo.sh --workspace --personal </dev/null
       - name: Restore a private backup into a second empty PostgreSQL instance
         run: bash scripts/demo.sh --restore-check
-      - name: Reopen one persistent workspace across approvals and file verification
+      - name: Reopen review and personal workspaces across approvals and browser downloads
         run: python3 -B tests/keep_smoke.py
