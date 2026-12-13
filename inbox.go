@@ -17,7 +17,7 @@ const botsSQL = `SELECT coalesce(jsonb_agg(jsonb_build_object(
     ORDER BY b.id),'[]'::jsonb) FROM bots b`
 
 const goalsSQL = `SELECT coalesce(jsonb_agg(to_jsonb(summary) ORDER BY priority DESC,id),'[]'::jsonb)
-FROM (SELECT g.id,g.title,g.kind,g.priority,g.status,g.coordinator_id,g.auto_limit,g.auto_used,
+FROM (SELECT g.id,g.title,g.kind,g.priority,g.status,g.coordinator_id,g.backup_coordinator_id,g.auto_limit,g.auto_used,
     count(i.id) FILTER(WHERE i.kind='work' AND i.state='completed') AS work_completed,
     count(i.id) FILTER(WHERE i.state IN ('queued','leased')) AS unfinished,
     count(d.id) FILTER(WHERE d.status='pending') AS pending,
@@ -39,7 +39,8 @@ const inboxSQL = `WITH available AS (
                 AND live.expires_at>statement_timestamp())
         ) AS active FROM bots b
         WHERE b.status='ready' AND i.capability=ANY(b.capabilities)
-          AND (i.kind='work' OR b.id=g.coordinator_id) AND (NOT $1 OR b.credential_hash IS NOT NULL)
+          AND (i.kind='work' OR b.id=g.coordinator_id OR b.id=g.backup_coordinator_id)
+          AND (NOT $1 OR b.credential_hash IS NOT NULL)
     ) candidates
     WHERE g.status='active' AND (i.state='queued' OR (i.state='leased' AND i.expires_at<=statement_timestamp()))
         AND (i.max_attempts IS NULL OR i.max_attempts>(SELECT count(*) FROM attempts WHERE item_id=i.id))

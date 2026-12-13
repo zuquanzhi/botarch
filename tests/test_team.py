@@ -66,3 +66,15 @@ endpoint = "http://127.0.0.1:9090/work"
                     botarch.coordinator_id(client, "auto")
         with self.assertRaises(ValueError):
             botarch.coordinator_id(client, "0")
+
+    def test_backup_is_an_explicit_separate_identity(self):
+        client = Mock()
+        args = botarch.parser()
+        for options in [["--backup", "2"], ["--lead", "1", "--backup", "1"]]:
+            with self.assertRaises(ValueError):
+                botarch.run(client, args.parse_args(["goal", "example", *options]))
+        client.call.assert_not_called()
+        botarch.run(client, args.parse_args(["goal", "example", "--lead", "1"]))
+        self.assertNotIn("backup_coordinator_id", client.call.call_args.args[1])
+        botarch.run(client, args.parse_args(["goal", "example", "--lead", "1", "--backup", "2"]))
+        self.assertEqual(client.call.call_args.args[1]["backup_coordinator_id"], 2)

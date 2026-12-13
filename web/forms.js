@@ -58,25 +58,34 @@ export function newGoal(bots, send) {
   constraints.required = false;
   const lead = choice([["", t("manual")], ...leads.map(bot => [bot.id, bot.name + " · #" + bot.id])]);
   if (leads.length === 1) lead.value = leads[0].id;
+  const backup = choice([["", t("none")], ...leads.map(bot => [bot.id, bot.name + " · #" + bot.id])]);
+  const standby = el("div", "", field("backup", backup), el("p", "muted small", t("backupHelp")));
   const limit = number(1, 1, 100);
   const boxes = caps.map(cap => Object.assign(el("input"), { type: "checkbox", value: cap }));
   const selected = () => boxes.filter(box => box.checked).map(box => box.value);
   const policy = el("fieldset", "", el("legend", "", t("auto")), el("p", "muted", t("autoHelp")),
     el("div", "checks", boxes.map(box => el("label", "check", box, box.value))), field("autoLimit", limit));
-  lead.onchange = policy.onchange = () => {
+  policy.onchange = () => {
     policy.hidden = policy.disabled = !lead.value || !caps.length;
     limit.disabled = !selected().length;
+  };
+  lead.onchange = () => {
+    backup.value = "";
+    standby.hidden = !lead.value || leads.length < 2;
+    for (const option of backup.options) option.disabled = !!lead.value && option.value === lead.value;
+    policy.onchange();
   };
   lead.onchange();
   modal("newGoal", "create", [
     field("title", title),
     el("div", "pair", field("kind", kind), field("priority", priority)),
-    field("constraints", constraints), field("lead", lead), policy,
+    field("constraints", constraints), field("lead", lead), standby, policy,
   ], () => {
     const goal = { title: title.value.trim(), kind: kind.value, priority: priority.valueAsNumber,
       constraints: constraints.value.trim() };
     if (lead.value) {
       goal.coordinator_id = Number(lead.value);
+      if (backup.value) goal.backup_coordinator_id = Number(backup.value);
       goal.auto_capabilities = selected();
       goal.auto_limit = goal.auto_capabilities.length ? limit.valueAsNumber : 0;
     }

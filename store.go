@@ -25,6 +25,9 @@ var coordination string
 //go:embed migrations/005.sql
 var presence string
 
+//go:embed migrations/006.sql
+var standby string
+
 func migrate(ctx context.Context, db *sql.DB) error {
 	tx, e := db.BeginTx(ctx, nil)
 	if e != nil {
@@ -39,7 +42,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if e != nil {
 		return e
 	}
-	for i, statement := range []string{initial, credentials, capacityIndex, coordination, presence} {
+	for i, statement := range []string{initial, credentials, capacityIndex, coordination, presence, standby} {
 		var applied bool
 		e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM botarch_versions WHERE version=$1)", i+1).Scan(&applied)
 		if e != nil {
@@ -63,13 +66,14 @@ type service struct {
 	admin string
 }
 type Goal struct {
-	Kind             string         `json:"kind"`
-	Title            string         `json:"title"`
-	Priority         int32          `json:"priority"`
-	Constraints      string         `json:"constraints"`
-	CoordinatorID    *int64         `json:"coordinator_id"`
-	AutoCapabilities pq.StringArray `json:"auto_capabilities"`
-	AutoLimit        int            `json:"auto_limit"`
+	Kind                string         `json:"kind"`
+	Title               string         `json:"title"`
+	Priority            int32          `json:"priority"`
+	Constraints         string         `json:"constraints"`
+	CoordinatorID       *int64         `json:"coordinator_id"`
+	BackupCoordinatorID *int64         `json:"backup_coordinator_id"`
+	AutoCapabilities    pq.StringArray `json:"auto_capabilities"`
+	AutoLimit           int            `json:"auto_limit"`
 }
 type Bot struct {
 	Name         string         `json:"name"`
@@ -112,7 +116,9 @@ func (s service) withBotLock(ctx context.Context, id int64, fn func(*sql.Tx) err
 const claimSQL = `WITH candidate AS (
  SELECT i.id FROM items i JOIN goals g ON g.id=i.goal_id JOIN bots b ON b.id=$1
  WHERE b.status='ready' AND g.status='active' AND i.capability=ANY(b.capabilities)
- AND (i.kind='work' OR g.coordinator_id=b.id)
+ AND (i.kind='work' OR g.coordinator_id=b.id OR (
+        g.backup_coordinator_id=b.id AND
+        (i.state='leased' OR i.created_at<=statement_timestamp()-interval '2 minutes')))
  AND NOT EXISTS (SELECT FROM items WHERE bot_id=$1 AND state='leased' AND expires_at>statement_timestamp())
  AND (i.state='queued' OR (i.state='leased' AND i.expires_at<=clock_timestamp()))
  AND (i.max_attempts IS NULL OR (SELECT count(*) FROM attempts a WHERE a.item_id=i.id)<i.max_attempts)

@@ -240,8 +240,12 @@ def run(client, args):
         if args.lead is not None or args.chat:
             lead = coordinator_id(client, args.lead if args.lead is not None else "auto")
             spec.update(coordinator_id=lead, auto_capabilities=args.auto, auto_limit=args.limit)
-        elif args.auto or args.limit:
-            raise ValueError("--auto and --limit require --lead")
+            if args.backup is not None:
+                if args.backup <= 0 or args.backup == lead:
+                    raise ValueError("--backup requires a different positive coordinator ID")
+                spec["backup_coordinator_id"] = args.backup
+        elif args.auto or args.limit or args.backup is not None:
+            raise ValueError("--auto, --limit and --backup require --lead or --chat")
         created = client.call("goals", spec, 201)
         if args.chat:
             print(f"Goal #{created['id']} · return later with: python3 botarch.py chat {created['id']}", flush=True)
@@ -283,6 +287,7 @@ def parser():
     goal.add_argument("--priority", type=int, default=0)
     goal.add_argument("--constraints", default="")
     goal.add_argument("--lead", help="ID of the coordinator bot, or auto if exactly one is ready")
+    goal.add_argument("--backup", type=int, help="Trust this second coordinator with the same goal context on expiry or a two-minute wait")
     goal.add_argument("--chat", action="store_true", help="Follow the new goal interactively (implies --lead auto)")
     goal.add_argument("--auto", nargs="+", default=[], help="Preauthorized routine capabilities")
     goal.add_argument("--limit", type=int, default=0, help="Maximum automatically delegated steps")

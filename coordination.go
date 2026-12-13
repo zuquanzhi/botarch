@@ -157,7 +157,7 @@ func (s service) complete(ctx context.Context, id int64, c Completion) error {
 			return requestError{400, "coordinated results must fit in 16384 bytes"}
 		}
 		if kind == "coordination" {
-			if !g.Coordinator.Valid || g.Coordinator.Int64 != c.BotID {
+			if !g.Coordinator.Valid || (g.Coordinator.Int64 != c.BotID && (!g.Backup.Valid || g.Backup.Int64 != c.BotID)) {
 				return sql.ErrNoRows
 			}
 			p, err = parseProposal(c.Result)

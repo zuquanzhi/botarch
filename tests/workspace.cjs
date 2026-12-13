@@ -215,8 +215,24 @@ async function exercise(browser) {
   const retried = (await api("goals/" + retryGoal.id)).items.filter(i => i.kind === "work");
   assert.equal(retried.length, 1);
   assert.equal(retried[0].attempts[0].recovery.action, "retry");
+  const standby = await register("Relay", "coordinate");
+  await refresh();
+  await page.locator("#new-goal").click();
+  await page.locator("[name=title]").fill("Two trusted coordinators");
+  await page.getByRole("combobox", { name: "Coordinator", exact: true }).selectOption(String(lead.id));
+  const selector = page.getByRole("combobox", { name: "Backup coordinator", exact: true });
+  assert.equal(await selector.inputValue(), "");
+  const primaryOption = selector.locator("option[value='" + lead.id + "']");
+  assert.ok(await primaryOption.evaluate(option => option.disabled && option.matches(":disabled")),
+    await selector.evaluate(select => select.outerHTML));
+  await selector.selectOption(String(standby.id));
+  await submit("Create goal");
+  await see("Relay");
+  const shared = (await api("goals")).find(g => g.title === "Two trusted coordinators");
+  assert.equal(shared.backup_coordinator_id, standby.id);
+  assert.equal(await api("bots/" + standby.id + "/claims", {}, standby.bot_token), null);
   await button("Disconnect").click();
-  assert.ok(!(await page.content()).includes("Review a stalled draft"));
+  assert.ok(!(await page.content()).includes("Two trusted coordinators"));
   assert.deepEqual(errors, []);
   console.log("Verified login, policy, handoffs, decisions, stale approval, lease recovery, safe text, lifecycle, manual work, languages and mobile navigation.");
 }

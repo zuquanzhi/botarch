@@ -79,6 +79,7 @@ export function archive(goals) {
 
 function context(goal, bots, send) {
   const lead = bots.find(bot => bot.id === goal.coordinator_id);
+  const backup = bots.find(bot => bot.id === goal.backup_coordinator_id);
   const priority = el("div", "row", String(goal.priority));
   if (goal.status !== "closed") {
     const edit = button("priority", () => editPriority(goal, send), "plain edit", "edit");
@@ -92,6 +93,7 @@ function context(goal, bots, send) {
     el("dt", "", t("results")), el("dd", "", String(goal.work_completed)));
   const panel = el("div", "panel", el("h3", "", t("details")), facts);
   if (lead) {
+    if (backup) facts.append(el("dt", "", t("backup")), el("dd", "", backup.name));
     const quota = goal.auto_limit ? goal.auto_used + " / " + goal.auto_limit : t("reviews");
     facts.append(el("dt", "", t("quota")), el("dd", "", quota));
     if (goal.auto_capabilities.length) {

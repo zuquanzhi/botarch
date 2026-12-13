@@ -16,14 +16,15 @@ type goalState struct {
 	ID          int64
 	Status      string
 	Coordinator sql.NullInt64
+	Backup      sql.NullInt64
 	Auto        pq.StringArray
 	Used, Limit int
 }
 
 func lockGoal(ctx context.Context, tx *sql.Tx, id int64) (goalState, error) {
 	var g goalState
-	err := tx.QueryRowContext(ctx, `SELECT id,status,coordinator_id,auto_capabilities,auto_used,auto_limit
-        FROM goals WHERE id=$1 FOR UPDATE`, id).Scan(&g.ID, &g.Status, &g.Coordinator, &g.Auto, &g.Used, &g.Limit)
+	err := tx.QueryRowContext(ctx, `SELECT id,status,coordinator_id,backup_coordinator_id,auto_capabilities,auto_used,auto_limit
+        FROM goals WHERE id=$1 FOR UPDATE`, id).Scan(&g.ID, &g.Status, &g.Coordinator, &g.Backup, &g.Auto, &g.Used, &g.Limit)
 	return g, err
 }
 
@@ -36,6 +37,7 @@ func (s service) createGoal(w http.ResponseWriter, r *http.Request) {
 	if !decode(r, w, &g) || (g.Kind != "work" && g.Kind != "life") || !validText(g.Title, 65536) ||
 		len(g.Constraints) > 4096 || strings.ContainsRune(g.Constraints, 0) || g.AutoLimit < 0 || g.AutoLimit > 100 ||
 		(g.CoordinatorID == nil && (g.AutoLimit != 0 || len(g.AutoCapabilities) > 0)) ||
+		(g.BackupCoordinatorID != nil && (g.CoordinatorID == nil || *g.BackupCoordinatorID <= 0 || *g.BackupCoordinatorID == *g.CoordinatorID)) ||
 		(g.CoordinatorID != nil && (*g.CoordinatorID <= 0 || len(g.Title) > 4096)) {
 		bad(w)
 		return
@@ -53,11 +55,14 @@ func (s service) createGoal(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var id int64
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
-		if g.CoordinatorID != nil {
+		for _, id := range []*int64{g.CoordinatorID, g.BackupCoordinatorID} {
+			if id == nil {
+				continue
+			}
 			var eligible bool
 			err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM bots
                 WHERE id=$1 AND status='ready' AND 'coordinate'=ANY(capabilities)
-                AND (NOT $2 OR credential_hash IS NOT NULL))`, *g.CoordinatorID, s.admin != "").Scan(&eligible)
+                AND (NOT $2 OR credential_hash IS NOT NULL))`, *id, s.admin != "").Scan(&eligible)
 			if err != nil {
 				return err
 			}
@@ -65,9 +70,9 @@ func (s service) createGoal(w http.ResponseWriter, r *http.Request) {
 				return requestError{409, "coordinator must be a ready bot with the coordinate capability"}
 			}
 		}
-		err := tx.QueryRowContext(ctx, `INSERT INTO goals(kind,title,priority,constraints,coordinator_id,auto_capabilities,auto_limit)
-            VALUES($1,$2,$3,$4,$5,coalesce($6::text[],'{}'),$7) RETURNING id`,
-			g.Kind, g.Title, g.Priority, g.Constraints, g.CoordinatorID, g.AutoCapabilities, g.AutoLimit).Scan(&id)
+		err := tx.QueryRowContext(ctx, `INSERT INTO goals(kind,title,priority,constraints,coordinator_id,auto_capabilities,auto_limit,backup_coordinator_id)
+            VALUES($1,$2,$3,$4,$5,coalesce($6::text[],'{}'),$7,$8) RETURNING id`,
+			g.Kind, g.Title, g.Priority, g.Constraints, g.CoordinatorID, g.AutoCapabilities, g.AutoLimit, g.BackupCoordinatorID).Scan(&id)
 		if err != nil || g.CoordinatorID == nil {
 			return err
 		}
