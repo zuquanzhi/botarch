@@ -136,6 +136,7 @@ fi
 if [[ ! -f "$state/ready" ]]; then
     BOTARCH_ADMIN_TOKEN="$admin" "${team[@]}" init "${config[@]}"
 fi
+if $keep; then config+=(--wait-for-ready); fi
 "${team[@]}" run "${config[@]}" >"$tmp/team.log" &
 team_id=$!
 if [[ $existing -eq 0 && $# -eq 2 ]]; then

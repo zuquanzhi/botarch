@@ -24,6 +24,8 @@ bash scripts/demo.sh --workspace .
 
 Linux、macOS、WSL で Bash、Go 1.22 以上、Python 3.11 以上、Docker を用意してください。調査チームに渡すのは 9 項目の真偽値だけです。モデルの API キーは不要です。Enter で一時環境を削除します。
 
+**進捗を保存する場合**　最初から `bash scripts/demo.sh --workspace . --keep` で起動します。次回も同じコマンドで[目標、ボットの登録、ファイルを復元](docs/runner.md#keep-a-local-workspace)できます。
+
 <a name="offline"></a>
 
 > **インストール不要**　[プロジェクトの ZIP](https://github.com/zuquanzhi/botarch/archive/refs/heads/main.zip) を展開し、[`docs/try.html`](docs/try.html) を開くと、承認と却下の両方を再現してサンプルを保存できます。Python だけで手元のプロジェクトを調べるには `python3 examples/review.py . --out first-run.md` を実行します。

@@ -2,7 +2,32 @@
 
 [Overview](../README.md) · [Coordination](coordination.md) · [HTTP API](api.md) · [Message relays](channels.md) · [Recovery](operations.md)
 
-For a disposable project review, run `bash scripts/demo.sh --workspace .`. The steps below keep the database and worker identities between runs. They assume Bash, Go 1.22+, Python 3.11+ on a POSIX host, and a dedicated PostgreSQL 16 database. Run commands from the repository root.
+For a disposable project review, run `bash scripts/demo.sh --workspace .`. To keep your progress, choose the local starter below or [bring your own database](#1-start-the-api). Both assume Bash, Go 1.22+ and Python 3.11+ on a POSIX host. Run commands from the repository root.
+
+## Keep a local workspace
+
+With Docker running, start a project review and keep it between sessions. Replace the dot with another project directory if desired.
+
+```bash
+bash scripts/demo.sh --workspace . --keep
+```
+
+The first launch creates a dedicated, named PostgreSQL 16 Docker volume, a private `.botarch/local` directory, five local workers and a single goal. The terminal shows the loopback URL and the command for reading your admin token privately. Press Enter to stop the local processes and database. Run the same command to reopen the existing goal, including pending decisions and files. Reopening does not rescan the project or submit a second goal.
+
+Use a separate private terminal for owner commands while the workspace is running.
+
+```bash
+state=".botarch/local"
+export BOTARCH_URL="http://127.0.0.1:$(cat "$state/port")"
+export BOTARCH_ADMIN_TOKEN="$(cat "$state/admin")"
+python3 botarch.py overview
+python3 botarch.py inbox
+unset BOTARCH_ADMIN_TOKEN
+```
+
+Use `--state "$state/team"` for [manual follow-up snapshots](#review-a-local-project) with this team. For a second independent workspace, set `BOTARCH_WORKSPACE_DIR` to a new private path and reuse that setting on subsequent launches. The path is relative to the checkout root unless absolute. `bash scripts/demo.sh --workspace --keep` retains the four-worker scripted example instead. Each state directory is bound to the initial mode and project path.
+
+Keep the state directory **and** its Docker volume. The private files contain secrets and the API port. The volume contains the database. [Back them up](operations.md) before upgrades. If a retained port is occupied, stop the conflicting process before reopening. A missing volume or a mismatched directory stops startup. The launcher does not automatically replace an initialized database or delete a retained volume. A foreground workspace must remain running to keep processing requests.
 
 ## 1. Start the API
 
@@ -48,6 +73,8 @@ Define shared connection settings under `[adapters.NAME]` and reference them as 
 `init` creates a private `.botarch/NAME.bot.json` for each worker. Repeating it checks existing identities with `GET /v1/me` and registers missing members. An unexpected origin, ID, name, capability list or explicitly configured cost stops initialization. Use the same `--state PATH` on both commands if storing identities elsewhere. On POSIX, files must be owned by the current user with no group or other permissions.
 
 `run` checks all identities, starts a separate polling process for each bot and restarts a crashed worker after five seconds. It does not need an admin token. Ctrl+C stops the team. Existing leases may expire. Restart the same command to continue.
+
+For unattended restarts, `team.py run CONFIG --wait-for-ready` lets healthy members run while an unavailable identity waits. The supervisor checks `GET /v1/me` before starting or restarting that worker. Enabling an offline bot allows it to return. Revoked credentials stay invalid. Missing identity files, a wrong origin or mismatched registration still require repair. Retained local workspaces opt into this mode. Normal initialization stays strict.
 
 Keep the database, local identity files and admin secret private. The server stores only worker credential hashes. A lost worker secret cannot be read back from the API. Back up the database and credentials separately. Do not commit them.
 

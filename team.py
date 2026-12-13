@@ -165,7 +165,21 @@ def describe(team, as_json=False):
     print("Configuration checked offline. No credentials, services or executors were used.")
 
 
-def prepare(team, state, url, initialize):
+def authorized(member, token, wait):
+    try:
+        me = botarch.Client(member.url, token).get("me")
+    except botarch.APIError as exc:
+        if wait and exc.status == 401:
+            return False
+        raise
+    if (member.id != me["id"] or me["name"] != member.name or
+            sorted(me["capabilities"]) != sorted(member.capabilities) or
+            (member.cost_units is not None and member.cost_units != me.get("cost_units", 0))):
+        raise ValueError(f"{member.name} no longer matches its registration. Use a new name or restore its config.")
+    return True
+
+
+def prepare(team, state, url, initialize, wait_for_ready=False):
     """Check all existing identities before creating any missing ones."""
     admin = os.environ.pop("BOTARCH_ADMIN_TOKEN", "")
     workspace_tokens = {admin, os.environ.get("BOTARCH_BOT_TOKEN", "")}
@@ -173,6 +187,7 @@ def prepare(team, state, url, initialize):
     if initialize and not admin:
         raise ValueError("init requires BOTARCH_ADMIN_TOKEN")
     for member in team.values():
+        member.waiting = False
         member.out = state / (member.name + ".bot.json")
         member.url = url
         if not member.out.exists():
@@ -183,12 +198,10 @@ def prepare(team, state, url, initialize):
         workspace_tokens.add(token)
         if origin != url:
             raise ValueError(f"{member.name} belongs to a different API origin")
-        me = botarch.Client(origin, token).get("me")
-        if (bot_id != me["id"] or me["name"] != member.name or
-                sorted(me["capabilities"]) != sorted(member.capabilities) or
-                (member.cost_units is not None and member.cost_units != me.get("cost_units", 0))):
-            raise ValueError(f"{member.name} no longer matches its registration. Use a new name or restore its config.")
         member.id = bot_id
+        member.waiting = not authorized(member, token, wait_for_ready and not initialize)
+        if member.waiting:
+            print(f"{member.name} is unavailable. Waiting for an authorized identity.", file=sys.stderr)
     for member in team.values():
         if not hasattr(member, "id"):
             member.id = botarch.register(workspace, member)["id"]
@@ -202,7 +215,7 @@ def prepare(team, state, url, initialize):
         print(f"#{member.id} {member.name} · {', '.join(member.capabilities)}", flush=True)
 
 
-def supervise(team):
+def supervise(team, wait_for_ready=False):
     """Restart a crashed worker independently. A shutdown leaves live leases to expire."""
     children = {}
     restart = {}
@@ -217,7 +230,22 @@ def supervise(team):
                     del children[name]
                     print(f"{name} exited ({child.returncode}), retrying in 5s", file=sys.stderr)
                     restart[name] = now + 5
+                    member.waiting = wait_for_ready
                 if restart.get(name, 0) <= now:
+                    if member.waiting:
+                        # An unavailable member gets only a /me probe. No work
+                        # or adapter secrets are delivered before verification.
+                        try:
+                            bot_id, origin, token = identity(member.out)
+                            if bot_id != member.id or origin != member.url:
+                                raise ValueError("identity changed during supervision")
+                            member.waiting = not authorized(member, token, True)
+                        except (botarch.APIError, HTTPException, OSError, ValueError):
+                            member.waiting = True
+                        if member.waiting:
+                            restart[name] = now + 5
+                            continue
+                        print(f"{name} is authorized again, resuming.", flush=True)
                     children[name] = subprocess.Popen(
                         [sys.executable, "-B", str(RUNNER), "--identity", str(member.out), *member.options],
                         env=member.env, start_new_session=True)
@@ -242,7 +270,11 @@ def main():
     parser.add_argument("--state", type=Path, default=Path(".botarch"))
     parser.add_argument("--url", default=os.environ.get("BOTARCH_URL", botarch.DEFAULT_URL))
     parser.add_argument("--allow-remote", action="store_true", help="Permit configured HTTPS destinations")
+    parser.add_argument("--wait-for-ready", action="store_true",
+                        help="Run healthy teammates while unavailable identities wait for authorization")
     args = parser.parse_args()
+    if args.wait_for_ready and args.action != "run":
+        parser.error("--wait-for-ready applies to run only")
     if args.action == "catalog":
         if args.config:
             parser.error("catalog does not read a team file")
@@ -259,10 +291,10 @@ def main():
         if args.action == "validate":
             describe(team, args.json)
             return 0
-        prepare(team, botarch.identity_path(args.state), args.url, args.action == "init")
+        prepare(team, botarch.identity_path(args.state), args.url, args.action == "init", args.wait_for_ready)
         if args.action == "run":
             signal.signal(signal.SIGTERM, signal.default_int_handler)
-            supervise(team)
+            supervise(team, args.wait_for_ready)
     except KeyboardInterrupt:
         return 0
     except (ValueError, botarch.APIError, OSError, HTTPException) as exc:

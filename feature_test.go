@@ -20,6 +20,7 @@ func featureTest(t *testing.T, script string) {
 
 func TestWorkspacePolicy(t *testing.T)  { featureTest(t, "policy") }
 func TestOperatorCLI(t *testing.T)      { featureTest(t, "operator") }
+func TestTeamAvailability(t *testing.T) { featureTest(t, "availability") }
 func TestChannelScope(t *testing.T)     { featureTest(t, "channel") }
 func TestAdapterProtocols(t *testing.T) { featureTest(t, "protocol") }
 func TestProjectReview(t *testing.T)    { featureTest(t, "review") }

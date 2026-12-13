@@ -24,6 +24,8 @@ Open the local URL and enter the temporary token printed in your terminal. Two s
 
 Use Bash, Go 1.22+, Python 3.11+ and Docker on Linux, macOS or WSL. The local team receives nine yes/no indicators from the project. No model keys are required. Nothing gets published. Press Enter to remove the temporary workspace.
 
+**Keep your progress.** Start with `bash scripts/demo.sh --workspace . --keep` and repeat that command to [reopen the same goals, identities and files](docs/runner.md#keep-a-local-workspace).
+
 <a name="offline"></a>
 
 > **Try it offline.** [Download the project ZIP](https://github.com/zuquanzhi/botarch/archive/refs/heads/main.zip), extract it and open [`docs/try.html`](docs/try.html) to replay both decisions and save a sample checklist. With Python alone, run `python3 examples/review.py . --out first-run.md` to make one for a local repository.

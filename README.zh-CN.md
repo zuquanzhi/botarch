@@ -24,6 +24,8 @@ bash scripts/demo.sh --workspace .
 
 需要 Bash、Go 1.22+、Python 3.11+ 和 Docker，支持 Linux、macOS 或 WSL。团队从项目中只接收九项检查的布尔值，无需模型密钥，也不会对外发布。按 Enter 退出并清理临时数据。
 
+**想保留进度？** 首次就用 `bash scripts/demo.sh --workspace . --keep` 启动，下次运行同一条命令即可[继续使用原来的目标、身份和文件](docs/runner.md#keep-a-local-workspace)。
+
 <a name="offline"></a>
 
 > **免安装体验**　[下载项目 ZIP](https://github.com/zuquanzhi/botarch/archive/refs/heads/main.zip)，解压后双击 [`docs/try.html`](docs/try.html)，即可回放两种审批结果并下载样例。只有 Python 时，运行 `python examples/review.py . --out first-run.md` 就能为本地项目生成清单。
