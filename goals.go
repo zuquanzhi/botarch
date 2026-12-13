@@ -51,6 +51,10 @@ func (s service) createGoal(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if g.InitialRequest != "" && (g.CoordinatorID == nil || !validText(g.InitialRequest, 4096)) {
+		bad(w)
+		return
+	}
 	for _, capability := range g.AutoCapabilities {
 		if !validText(capability, 128) || capability == "coordinate" {
 			bad(w)
@@ -94,7 +98,11 @@ func (s service) createGoal(w http.ResponseWriter, r *http.Request) {
 		if err != nil || g.CoordinatorID == nil {
 			return err
 		}
-		return queueTurn(ctx, tx, id, nil, g.Title, "New goal")
+		first := g.InitialRequest
+		if first == "" {
+			first = g.Title
+		}
+		return queueTurn(ctx, tx, id, nil, first, "New goal")
 	})
 	if !failure(w, err) {
 		respond(w, 201, map[string]int64{"id": id})

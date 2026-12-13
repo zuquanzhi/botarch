@@ -40,6 +40,8 @@ bash scripts/demo.sh --workspace .
 
 ## 从试用到自己的团队
 
+运行 `bash scripts/demo.sh --workspace --personal --keep`，[试试自己的目标](docs/personal.md#中文速用)。四个本地 Bot 分别处理反馈归类、待办排序、示例开支汇总和 Python 语法检查，共用一个写作 Bot 交付文件。无需模型或账号。
+
 [常驻工作区](docs/runner.md) 保存目标和凭据。可以先使用[本地规则团队](examples/review.toml)，再逐个换成自己信任的执行器。换一个项目时，把启动命令末尾的 `.` 改成该项目的目录即可。
 
 | 想做什么 | 从这里开始 |

@@ -41,6 +41,8 @@ def prepare(directory, project):
     if os.name != "posix":
         raise ValueError("Run local workspaces on Linux, macOS or WSL")
     key = hashlib.sha256(os.fsencode(Path(project).resolve())).hexdigest() if project else "demo"
+    if project == "--personal":
+        key = "personal"
     manifest = directory / "workspace.json"
     if directory.is_symlink():
         raise ValueError("Choose a private workspace directory")

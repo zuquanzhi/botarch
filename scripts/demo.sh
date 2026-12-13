@@ -13,10 +13,12 @@ if [[ $# -ge 2 && $1 == --workspace && ${!#} == --keep ]]; then
 fi
 if (( $# > 2 )) || [[ $# -ge 1 && $1 != --workspace && $1 != --restore-check ]] ||
         [[ ${1:-} == --restore-check && $# -ne 1 ]]; then
-    echo "Usage: bash scripts/demo.sh [--workspace [PROJECT_DIRECTORY] [--keep] | --restore-check]" >&2
+    echo "Usage: bash scripts/demo.sh [--workspace [PROJECT_DIRECTORY | --personal] [--keep] | --restore-check]" >&2
     exit 2
 fi
-if [[ $# -eq 2 && ! -d $2 ]]; then echo "Expected a local project directory." >&2; exit 2; fi
+personal=false
+if [[ $# -eq 2 && $2 == --personal ]]; then personal=true
+elif [[ $# -eq 2 && ! -d $2 ]]; then echo "Expected a local project directory." >&2; exit 2; fi
 
 pg_id='' server_id='' team_id='' tmp='' volume='' state='' port=0
 umask 077
@@ -68,7 +70,8 @@ start_postgres() {
 
 if $keep; then
     command -v docker >/dev/null || { echo "Docker is required for --keep." >&2; exit 1; }
-    state=${BOTARCH_WORKSPACE_DIR:-.botarch/local}
+    if $personal; then state=${BOTARCH_WORKSPACE_DIR:-.botarch/personal}
+    else state=${BOTARCH_WORKSPACE_DIR:-.botarch/local}; fi
     volume=$(python3 -B scripts/local_state.py "$state" "${2:-}")
     if [[ -f "$state/port" ]]; then port=$(<"$state/port"); fi
 fi
@@ -122,14 +125,15 @@ if [[ $1 == --restore-check ]]; then
 fi
 team=(python3 -B team.py)
 config=(examples/team.toml --state "$state/team")
-if [[ $# -eq 2 ]]; then config=(examples/review.toml --state "$state/team"); fi
+if $personal; then config=(examples/personal.toml --state "$state/team")
+elif [[ $# -eq 2 ]]; then config=(examples/review.toml --state "$state/team"); fi
 existing=$(BOTARCH_ADMIN_TOKEN="$admin" python3 -B - <<'PY'
 import os
 from botarch import Client
 print(len(Client(os.environ["BOTARCH_URL"], os.environ["BOTARCH_ADMIN_TOKEN"]).get("goals")))
 PY
 )
-if $keep && [[ -f "$state/ready" && $existing == 0 ]]; then
+if $keep && ! $personal && [[ -f "$state/ready" && $existing == 0 ]]; then
     echo "The saved workspace has no goals. Check the database volume and backups." >&2
     exit 1
 fi
@@ -139,10 +143,27 @@ fi
 if $keep; then config+=(--wait-for-ready); fi
 "${team[@]}" run "${config[@]}" >"$tmp/team.log" &
 team_id=$!
-if [[ $existing -eq 0 && $# -eq 2 ]]; then
+if ! $personal && [[ $existing -eq 0 && $# -eq 2 ]]; then
     BOTARCH_ADMIN_TOKEN="$admin" python3 -B examples/review.py "$2" --submit --state "$state/team"
 fi
-if [[ $existing -eq 0 ]]; then
+if $personal; then
+    BOTARCH_ADMIN_TOKEN="$admin" python3 -B - <<'PY'
+import os
+import time
+from botarch import Client
+api = Client(os.environ["BOTARCH_URL"], os.environ["BOTARCH_ADMIN_TOKEN"])
+for _ in range(100):
+    team = api.get("bots")
+    if not team:
+        raise SystemExit("Expected the registered personal team. Check local state and backups.")
+    if all(b["recent"] or b["status"] == "offline" for b in team if b["name"].startswith("desk-")):
+        break
+    time.sleep(.2)
+else:
+    print("Some team members have not polled. Check Team and Controls.")
+print("Choose New goal to work with feedback, tasks, expense totals or Python snippets.")
+PY
+elif [[ $existing -eq 0 ]]; then
 BOTARCH_ADMIN_TOKEN="$admin" python3 -B - <<'PY'
 import os
 import time

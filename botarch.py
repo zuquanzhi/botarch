@@ -282,7 +282,7 @@ def run(client, args):
         if args.chat and args.json:
             raise ValueError("--chat is interactive and cannot be combined with --json")
         spec = dict(kind=args.kind, title=args.title, priority=args.priority, constraints=args.constraints)
-        for key in ("success_criteria", "budget_units", "worker_ids", "artifact_readers", "target_at", "adaptive"):
+        for key in ("success_criteria", "initial_request", "budget_units", "worker_ids", "artifact_readers", "target_at", "adaptive"):
             if getattr(args, key) is not None:
                 spec[key] = getattr(args, key)
         if args.lead is not None or args.chat:
@@ -292,8 +292,8 @@ def run(client, args):
                 if args.backup <= 0 or args.backup == lead:
                     raise ValueError("--backup requires a different positive coordinator ID")
                 spec["backup_coordinator_id"] = args.backup
-        elif args.auto or args.limit or args.backup is not None:
-            raise ValueError("--auto, --limit and --backup require --lead or --chat")
+        elif args.auto or args.limit or args.backup is not None or args.initial_request:
+            raise ValueError("--auto, --limit, --request and --backup require --lead or --chat")
         created = client.call("goals", spec, 201)
         if args.chat:
             print(f"Goal #{created['id']} · return later with: python3 botarch.py chat {created['id']}", flush=True)
@@ -351,6 +351,7 @@ def parser():
     goal.add_argument("--kind", choices=["work", "life"], default="work")
     goal.add_argument("--priority", type=int, default=0)
     goal.add_argument("--constraints", default="")
+    goal.add_argument("--request", dest="initial_request", help="First assignment or sample input for the coordinator")
     goal.add_argument("--criteria", dest="success_criteria", help="Evidence needed for the goal")
     goal.add_argument("--workers", dest="worker_ids", type=int, nargs="+", help="Trusted specialist IDs")
     goal.add_argument("--artifact-readers", type=int, nargs="+",

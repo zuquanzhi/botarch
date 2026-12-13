@@ -8,6 +8,8 @@ For a disposable project review, run `bash scripts/demo.sh --workspace .`. To ke
 
 With Docker running, start a project review and keep it between sessions. Replace the dot with another project directory if desired.
 
+For an empty workspace with six local workers and sample inputs, see [personal goals](personal.md). That preset uses a separate state directory and stores no goals until you submit one.
+
 ```bash
 bash scripts/demo.sh --workspace . --keep
 ```

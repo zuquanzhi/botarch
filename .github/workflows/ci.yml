@@ -69,6 +69,7 @@ jobs:
           bash scripts/demo.sh
           bash scripts/demo.sh --workspace </dev/null
           bash scripts/demo.sh --workspace . </dev/null
+          bash scripts/demo.sh --workspace --personal </dev/null
       - name: Restore a private backup into a second empty PostgreSQL instance
         run: bash scripts/demo.sh --restore-check
       - name: Reopen one persistent workspace across approvals and file verification

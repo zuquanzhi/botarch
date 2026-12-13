@@ -40,6 +40,8 @@ Linux、macOS、WSL で Bash、Go 1.22 以上、Python 3.11 以上、Docker を�
 
 ## 自分のチームで使う
 
+`bash scripts/demo.sh --workspace --personal --keep` で[自分の目標を試せます](docs/personal.md#日本語の手順)。フィードバックの分類、タスクの整理、支出の集計、Python の構文確認を担当する 4 つのボットが執筆役を共有します。モデルもアカウントも不要です。
+
 [常設ワークスペース](docs/runner.md)で目標と認証情報を保存します。[ローカルのルールで動くチーム](examples/review.toml)から始め、信頼できる実行環境に順次切り替えられます。別のプロジェクトを調べるには起動コマンド末尾の `.` を対象のディレクトリに変更します。
 
 | 目的 | ガイド |

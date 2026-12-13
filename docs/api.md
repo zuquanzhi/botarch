@@ -38,7 +38,7 @@ Use `http://127.0.0.1:8080/v1` as the default base. In auth mode send `Authoriza
 | `POST /bots` | `name`, nonempty `capabilities` array, `status` of `ready` or `offline` and optional nonnegative `cost_units`. Returns `201` with `id` and, in auth mode, a one-time `bot_token`. |
 | `GET /bots` | Registrations with `authenticated`, `busy`, `last_poll_at` and `recent`. No credential hashes or tokens. |
 | `PATCH /bots/{id}` | Change `cost_units` or `status`. Send `{"revoke":true}` alone to permanently invalidate the credential. Taking a bot offline or revoking it invalidates its current lease. |
-| `POST /goals` | `kind` of `work` or `life`, `title`, optional integer `priority`, `constraints` and coordination settings. Returns `201` with `id`. |
+| `POST /goals` | `kind` of `work` or `life`, `title`, optional integer `priority`, `constraints` and coordination settings. A coordinated goal may include `initial_request` of up to 4,096 UTF-8 bytes. It becomes the first persisted instruction, defaulting to the title. Returns `201` with `id`. |
 | `GET /goals` | Goal summaries ordered by descending priority and then ID. Includes coordinator IDs, automatic usage, `work_completed`, `unfinished`, `pending` and `latest_item_id`. |
 | `GET /goals/{id}` | Goal and policy, counters, ordered `items` with results and attempts, and `decisions`. No live token is returned. |
 | `PATCH /goals/{id}` | Set `priority`, `status` (`active`, `paused`, `closed`), `adaptive`, `budget_units`, `artifact_readers` or `target_at`. Set `target_at` to an empty string to clear it. Returns `204`. |
@@ -186,7 +186,7 @@ The first command runs two authenticated scenarios. By default it creates a disp
 
 Both interactive commands start a new Docker database and use the normal lease duration. The second command runs a synthetic setup scenario. The third inspects a project directory, uses five local rule workers, and verifies the resulting Markdown file with a separate identity. Export any desired result before pressing Enter or Ctrl+C. No provider credentials are needed.
 
-Run `bash scripts/demo.sh --restore-check` for a separate [backup and recovery exercise](operations.md). It always creates its own PostgreSQL containers. A test URL in your shell is ignored for this exercise.
+Run `bash scripts/demo.sh --workspace --personal` for an empty [personal team](personal.md). Add `--keep` to an interactive command to [retain a dedicated local volume](runner.md#keep-a-local-workspace) across launches. Run `bash scripts/demo.sh --restore-check` for a separate [backup and recovery exercise](operations.md). It always creates its own PostgreSQL containers. A test URL in your shell is ignored for this exercise.
 
 ### Full test suite
 
@@ -208,7 +208,7 @@ export BOTARCH_CHROME="$(command -v google-chrome)"
 go test -run '^TestWorkspaceBrowser$' -count=1 -v .
 ```
 
-The [CI workflow](../.github/workflows/ci.yml) also runs the browser scenario, PostgreSQL tests with `-race`, static checks, Python tests, the three demos and the restoration exercise. It builds a static Linux worker from scratch and checks a real Docker container, including timeout cleanup. The local project inspectors and verifier use deterministic rules. Provider, messaging and Hermes responses are simulated.
+The [CI workflow](../.github/workflows/ci.yml) also runs the browser scenario, PostgreSQL tests with `-race`, static checks, Python tests, all demo modes, three consecutive retained workspace starts and the restoration exercise. It builds a static Linux worker from scratch and checks a real Docker container, including timeout cleanup. The local project inspectors and verifier use deterministic rules. Provider, messaging and Hermes responses are simulated.
 
 ### Development-only fixture
 

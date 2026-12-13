@@ -1,6 +1,29 @@
 import { el, t, icon, button, link, avatar, date, pill, empty } from "./ui.js";
 import { addWork, closeGoal, editPriority, messageForm, replaceBot, reviewItem } from "./forms.js";
 
+function instructionView(capability, instruction) {
+  if (capability?.startsWith("local.")) {
+    try {
+      const data = JSON.parse(instruction);
+      let text = data.text;
+      if (capability === "local.write" && typeof data.summary === "string" && Array.isArray(data.lines)) {
+        text = [data.summary, ...data.lines].join("\n");
+      }
+      if (typeof text === "string") return el("div", "", el("p", "pre", text),
+        el("details", "", el("summary", "", t("rawInput")), el("pre", "result", instruction)));
+    } catch { /* A custom executor can still use plain text. */ }
+  }
+  return el("p", "pre", instruction);
+}
+
+function resultView(result) {
+  const full = el("pre", "result", typeof result === "string" ? result : JSON.stringify(result, null, 2));
+  if (typeof result?.summary !== "string") return full;
+  const lines = Array.isArray(result.lines) && result.lines.every(s => typeof s === "string") ? result.lines : [];
+  return el("div", "", el("p", "result pre", [result.summary, ...lines].join("\n")),
+    el("details", "", el("summary", "", t("rawResult")), full));
+}
+
 function reviewReason(entry) {
   if (entry.reason === "Automatic step limit reached") return t("limit");
   if (entry.reason === "Capability outside the goal allowlist") return t("outside");
@@ -30,7 +53,7 @@ export function notice(entry, bots, actions) {
       capability ? el("code", "", capability) : null,
       goal_status === "paused" ? pill("paused") : null),
     standalone ? link("goal/" + goal_id, entry.title) : null,
-    instruction ? el("p", "pre", instruction) : null);
+    instruction ? instructionView(capability, instruction) : null);
   if (kind === "approval") {
     const matching = cap => bots.filter(bot => bot.status === "ready" && bot.authenticated &&
       (!entry.worker_ids?.length || entry.worker_ids.includes(bot.id)) && bot.capabilities.includes(cap))
@@ -184,7 +207,7 @@ function timelineItem(item, bots, decision) {
       date(last?.completed_at || last?.claimed_at || item.created_at)));
   if (turn && result) {
     if (result.action === "delegate") {
-      block.append(el("p", "pre", el("code", "", result.capability), "  ", result.instruction),
+      block.append(el("code", "", result.capability), instructionView(result.capability, result.instruction),
         el("p", "muted pre", result.reason));
     } else if (result.action === "parallel") {
       block.append(el("p", "muted pre", result.reason),
@@ -193,9 +216,9 @@ function timelineItem(item, bots, decision) {
       block.append(el("p", "pre", result.message));
     }
   } else {
-    block.append(el("p", "pre", item.instruction));
+    block.append(instructionView(item.capability, item.instruction));
     if (state === "completed") {
-      block.append(el("pre", "result", typeof result === "string" ? result : JSON.stringify(result, null, 2)));
+      block.append(resultView(result));
     } else if (state === "blocked") {
       block.append(el("p", "banner pre", result.message));
     } else if (last?.updates.length) {

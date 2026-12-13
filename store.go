@@ -89,6 +89,7 @@ type service struct {
 type Goal struct {
 	Kind                string         `json:"kind"`
 	Title               string         `json:"title"`
+	InitialRequest      string         `json:"initial_request,omitempty"`
 	Priority            int32          `json:"priority"`
 	Constraints         string         `json:"constraints"`
 	SuccessCriteria     string         `json:"success_criteria"`

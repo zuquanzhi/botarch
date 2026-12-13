@@ -1,0 +1,41 @@
+# Explicit local role assignments. No account, API key or network endpoint.
+[adapters.analyst]
+mode = "json"
+executable = "personal_bot.py"
+backoff = 0.8
+report_blockers = true
+
+[[bots]]
+name = "desk-lead"
+capabilities = ["coordinate"]
+mode = "json"
+executable = "personal_bot.py"
+backoff = 0.5
+
+[[bots]]
+name = "desk-research"
+capabilities = ["local.feedback"]
+adapter = "analyst"
+
+[[bots]]
+name = "desk-organizer"
+capabilities = ["local.tasks"]
+adapter = "analyst"
+
+[[bots]]
+name = "desk-bookkeeper"
+capabilities = ["local.expenses"]
+adapter = "analyst"
+
+[[bots]]
+name = "desk-python"
+capabilities = ["local.python"]
+adapter = "analyst"
+
+[[bots]]
+name = "desk-writer"
+capabilities = ["local.write"]
+mode = "json"
+executable = "personal_bot.py"
+backoff = 0.6
+collaborate = true

@@ -40,6 +40,8 @@ Use Bash, Go 1.22+, Python 3.11+ and Docker on Linux, macOS or WSL. The local te
 
 ## Bring your own team
 
+Run `bash scripts/demo.sh --workspace --personal --keep` to [try your own goals](docs/personal.md). Group feedback, prioritize tasks, total sample expenses or inspect Python syntax. Four local specialists share one writer. No model or account is needed.
+
 [Start a persistent workspace](docs/runner.md) to keep your goals and identities. Begin with the [local rules team](examples/review.toml), then replace individual workers with executors you trust. To review another project, replace the final `.` in the quickstart with its directory.
 
 | I want to… | Start here |

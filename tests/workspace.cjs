@@ -383,11 +383,39 @@ async function exercise(browser) {
   await button("Emergency stop").waitFor();
   await page.setViewportSize({ width: 376, height: 800 });
   await fit();
+  const desk = await register("desk-lead", "coordinate");
+  await register("desk-research", "local.feedback");
+  await register("desk-writer", "local.write");
+  await refresh();
+  for (const [lang, head] of [["zh", "整理用户反馈"], ["ja", "利用者のフィードバックを分類"], ["en", "Group user feedback"]]) {
+    await page.locator("#language").selectOption(lang);
+    await page.locator("#toggle").click();
+    await page.locator("#new-goal").click();
+    const select = page.locator("dialog select").filter({ has: page.locator("option", { hasText: "desk-lead" }) });
+    await select.first().selectOption(String(desk.id));
+    await page.locator("dialog select").filter({ has: page.locator("option", { hasText: head }) }).selectOption("Feedback");
+    assert.equal(await page.locator("[name=title]").inputValue(), head);
+    const supplied = await page.locator("[name=initial_request]").inputValue();
+    assert.equal(supplied.split("\n").length, 3);
+    assert.equal(await page.locator("dialog input[type=checkbox]:checked").count(), 0);
+    await fit();
+    if (lang === "en") {
+      await submit("Create goal");
+      const created = (await api("goals")).find(g => g.title === head);
+      const first = await api("goals/" + created.id);
+      assert.equal(first.items[0].instruction, supplied);
+      assert.equal(first.coordinator_id, desk.id);
+      assert.equal(first.auto_limit, 0);
+    } else {
+      await page.keyboard.press("Escape");
+      await page.locator("dialog").waitFor({ state: "hidden" });
+    }
+  }
   await page.setViewportSize({ width: 1280, height: 800 });
   await button("Disconnect").click();
   assert.ok(!(await page.content()).includes("Two trusted coordinators"));
   assert.deepEqual(errors, []);
-  console.log("Verified login, handoffs, decisions, lease recovery, safe text, languages, mobile, portfolio, policy, messages, memory, files, schedules, channel revocation, mock dictation and notifications.");
+  console.log("Verified login, handoffs, decisions, lease recovery, safe text, languages, mobile, portfolio, policy, messages, memory, files, schedules, channel revocation, replacement, example inputs, mock dictation and notifications.");
 }
 
 async function offlineTour(browser) {

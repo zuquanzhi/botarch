@@ -62,6 +62,9 @@ export function newGoal(bots, send) {
   const leads = ready.filter(bot => bot.capabilities.includes("coordinate"));
   const caps = [...new Set(ready.flatMap(bot => bot.capabilities))].filter(cap => cap !== "coordinate").sort();
   const title = text("title");
+  const request = text("initial_request", 4096, true);
+  request.required = false;
+  const first = el("div", "", field("initialRequest", request), el("p", "muted small", t("requestHint")));
   const criteria = text("success_criteria", 2048);
   criteria.required = false;
   const budget = number(0, 0, 1e12);
@@ -89,6 +92,22 @@ export function newGoal(bots, send) {
   constraints.required = false;
   const lead = choice([["", t("manual")], ...leads.map(bot => [bot.id, bot.name + " · #" + bot.id])]);
   if (leads.length === 1) lead.value = leads[0].id;
+  // Examples only fill the two text fields. No grants or dispatch happen
+  // until the owner chooses settings and submits the goal.
+  const examples = ["Feedback", "Tasks", "Expenses", "Python"]
+    .filter(key => caps.includes("local." + key.toLowerCase()));
+  const sample = choice([["", t("chooseExample")], ...examples.map(key => [key, t("sample" + key)])]);
+  const example = field("tryExample", sample);
+  sample.onchange = () => {
+    const key = sample.value;
+    title.value = key ? t("sample" + key) : "";
+    request.value = key ? t("data" + key) : "";
+    kind.value = ["Tasks", "Expenses"].includes(key) ? "life" : "work";
+  };
+  title.oninput = request.oninput = () => {
+    sample.value = "";
+    sample.disabled = !!(title.value || request.value);
+  };
   const backup = choice([["", t("none")], ...leads.map(bot => [bot.id, bot.name + " · #" + bot.id])]);
   const standby = el("div", "", field("backup", backup), el("p", "muted small", t("backupHelp")));
   const limit = number(1, 1, 100);
@@ -101,6 +120,8 @@ export function newGoal(bots, send) {
     limit.disabled = !selected().length;
   };
   lead.onchange = () => {
+    example.hidden = !examples.length || !leads.some(b => b.name === "desk-lead" && String(b.id) === lead.value);
+    first.hidden = !lead.value;
     backup.value = "";
     standby.hidden = !lead.value || leads.length < 2;
     for (const option of backup.options) option.disabled = !!lead.value && option.value === lead.value;
@@ -108,9 +129,9 @@ export function newGoal(bots, send) {
   };
   lead.onchange();
   modal("newGoal", "create", [
-    field("title", title),
+    example, field("title", title),
     el("div", "pair", field("kind", kind), field("priority", priority)),
-    field("constraints", constraints), field("lead", lead), standby, policy, advanced,
+    field("constraints", constraints), field("lead", lead), first, standby, policy, advanced,
   ], () => {
     const goal = { title: title.value.trim(), kind: kind.value, priority: priority.valueAsNumber,
       constraints: constraints.value.trim(), success_criteria: criteria.value.trim(), budget_units: budget.valueAsNumber,
@@ -119,6 +140,7 @@ export function newGoal(bots, send) {
     if (due.value) goal.target_at = new Date(due.value).toISOString();
     if (lead.value) {
       goal.coordinator_id = Number(lead.value);
+      if (request.value.trim()) goal.initial_request = request.value;
       if (backup.value) goal.backup_coordinator_id = Number(backup.value);
       goal.auto_capabilities = selected();
       goal.auto_limit = goal.auto_capabilities.length ? limit.valueAsNumber : 0;
