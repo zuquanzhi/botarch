@@ -1,19 +1,25 @@
 #!/usr/bin/env bash
 # The default run verifies both authenticated scenarios. --workspace leaves an
-# isolated, interactive example open until the operator presses Enter.
+# isolated, interactive example open until Enter. --keep retains its state.
 set -euo pipefail
 set +x
 cd "$(dirname "$0")/.."
 command -v go >/dev/null
 command -v python3 >/dev/null
+keep=false
+if [[ $# -ge 2 && $1 == --workspace && ${!#} == --keep ]]; then
+    keep=true
+    set -- "${@:1:$#-1}"
+fi
 if (( $# > 2 )) || [[ $# -ge 1 && $1 != --workspace && $1 != --restore-check ]] ||
         [[ ${1:-} == --restore-check && $# -ne 1 ]]; then
-    echo "Usage: bash scripts/demo.sh [--workspace [PROJECT_DIRECTORY] | --restore-check]" >&2
+    echo "Usage: bash scripts/demo.sh [--workspace [PROJECT_DIRECTORY] [--keep] | --restore-check]" >&2
     exit 2
 fi
 if [[ $# -eq 2 && ! -d $2 ]]; then echo "Expected a local project directory." >&2; exit 2; fi
 
-pg_id='' server_id='' team_id='' tmp=''
+pg_id='' server_id='' team_id='' tmp='' volume='' state='' port=0
+umask 077
 stop_api() {
     if [[ -n "$server_id" ]]; then
         kill "$server_id" 2>/dev/null || true
@@ -28,7 +34,13 @@ cleanup() {
         wait "$team_id" 2>/dev/null || true
     fi
     stop_api
-    if [[ -n "$pg_id" ]]; then docker rm -fv "$pg_id" >/dev/null 2>&1 || true; fi
+    if [[ "$pg_id" =~ ^[a-f0-9]{64}$ ]]; then
+        if $keep; then
+            docker stop --time 30 "$pg_id" >/dev/null || echo "Check the retained database container before restarting." >&2
+        else
+            docker rm -fv "$pg_id" >/dev/null 2>&1 || true
+        fi
+    fi
     if [[ -n "$tmp" ]]; then rm -rf -- "$tmp"; fi
 }
 trap cleanup EXIT
@@ -37,9 +49,14 @@ trap 'exit 143' TERM
 
 start_postgres() {
     local password addr i
-    password=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
-    pg_id=$(POSTGRES_PASSWORD="$password" docker run -d --rm -e POSTGRES_PASSWORD \
-        -p 127.0.0.1::5432 postgres:16)
+    local -a options=(run -d --rm -e POSTGRES_PASSWORD -p 127.0.0.1::5432)
+    if $keep; then
+        password=$(<"$state/password")
+        options+=(--name "$volume" --mount "type=volume,source=$volume,target=/var/lib/postgresql/data")
+    else
+        password=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
+    fi
+    pg_id=$(POSTGRES_PASSWORD="$password" docker "${options[@]}" postgres:16)
     for ((i=0;i<60;i++)); do
         if docker exec "$pg_id" pg_isready -q -h 127.0.0.1 -U postgres; then break; fi
         sleep 1
@@ -49,8 +66,14 @@ start_postgres() {
     export BOTARCH_TEST_DATABASE_URL="postgres://postgres:$password@$addr/postgres?sslmode=disable"
 }
 
+if $keep; then
+    command -v docker >/dev/null || { echo "Docker is required for --keep." >&2; exit 1; }
+    state=${BOTARCH_WORKSPACE_DIR:-.botarch/local}
+    volume=$(python3 -B scripts/local_state.py "$state" "${2:-}")
+    if [[ -f "$state/port" ]]; then port=$(<"$state/port"); fi
+fi
 if [[ $# -gt 0 || -z "${BOTARCH_TEST_DATABASE_URL:-}" ]]; then
-    # Interactive and restore checks only use disposable databases.
+    # A workspace never uses an inherited database URL.
     start_postgres
 fi
 
@@ -59,14 +82,15 @@ if [[ $# -eq 0 ]]; then
     exit
 fi
 
-umask 077
 tmp=$(mktemp -d)
+if ! $keep; then state=$tmp; fi
 go build -o "$tmp/botarch" .
 start_api() {
     local i
-    admin=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
+    if $keep; then admin=$(<"$state/admin")
+    else admin=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))'); fi
     : >"$tmp/server.log"
-    BOTARCH_ADDR=127.0.0.1:0 BOTARCH_MODE=auth BOTARCH_ADMIN_TOKEN="$admin" \
+    BOTARCH_ADDR="127.0.0.1:$port" BOTARCH_MODE=auth BOTARCH_ADMIN_TOKEN="$admin" \
         DATABASE_URL="$BOTARCH_TEST_DATABASE_URL" "$tmp/botarch" 2>"$tmp/server.log" &
     server_id=$!
     unset DATABASE_URL BOTARCH_TEST_DATABASE_URL BOTARCH_ADMIN_TOKEN
@@ -76,7 +100,8 @@ start_api() {
         if ! kill -0 "$server_id" 2>/dev/null; then break; fi
         sleep 0.1
     done
-    if [[ -z "$url" ]]; then echo "Temporary API did not start." >&2; exit 1; fi
+    if [[ -z "$url" ]]; then echo "API failed to start. Check the database and local port $port." >&2; exit 1; fi
+    if $keep && [[ $port == 0 ]]; then (set -C; printf '%s\n' "${url##*:}" >"$state/port"); fi
     export BOTARCH_URL="$url"
 }
 
@@ -96,14 +121,27 @@ if [[ $1 == --restore-check ]]; then
     exit
 fi
 team=(python3 -B team.py)
-config=(examples/team.toml --state "$tmp/team")
-if [[ $# -eq 2 ]]; then config=(examples/review.toml --state "$tmp/team"); fi
-BOTARCH_ADMIN_TOKEN="$admin" "${team[@]}" init "${config[@]}"
+config=(examples/team.toml --state "$state/team")
+if [[ $# -eq 2 ]]; then config=(examples/review.toml --state "$state/team"); fi
+existing=$(BOTARCH_ADMIN_TOKEN="$admin" python3 -B - <<'PY'
+import os
+from botarch import Client
+print(len(Client(os.environ["BOTARCH_URL"], os.environ["BOTARCH_ADMIN_TOKEN"]).get("goals")))
+PY
+)
+if $keep && [[ -f "$state/ready" && $existing == 0 ]]; then
+    echo "The saved workspace has no goals. Check the database volume and backups." >&2
+    exit 1
+fi
+if [[ ! -f "$state/ready" ]]; then
+    BOTARCH_ADMIN_TOKEN="$admin" "${team[@]}" init "${config[@]}"
+fi
 "${team[@]}" run "${config[@]}" >"$tmp/team.log" &
 team_id=$!
-if [[ $# -eq 2 ]]; then
-    BOTARCH_ADMIN_TOKEN="$admin" python3 -B examples/review.py "$2" --submit --state "$tmp/team"
+if [[ $existing -eq 0 && $# -eq 2 ]]; then
+    BOTARCH_ADMIN_TOKEN="$admin" python3 -B examples/review.py "$2" --submit --state "$state/team"
 fi
+if [[ $existing -eq 0 ]]; then
 BOTARCH_ADMIN_TOKEN="$admin" python3 -B - <<'PY'
 import os
 import time
@@ -126,12 +164,19 @@ for _ in range(120):
 else:
     raise SystemExit("The example workers did not reach the approval step.")
 PY
+else
+    printf 'Reopened %s existing goals. No new goal was added.\n' "$existing"
+fi
+if $keep && [[ ! -e "$state/ready" ]]; then (set -C; printf '%s\n' "$volume" >"$state/ready"); fi
 printf '\nOpen %s/ in a local browser.\n' "$url"
-if [[ -t 1 ]]; then
+if $keep; then
+    printf 'Read the private admin token with: cat %q\n' "$state/admin"
+    printf 'Press Enter or Ctrl+C to stop. Run the same command to resume this workspace.\n'
+elif [[ -t 1 ]]; then
     printf 'Temporary admin token: %s\n' "$admin"
 else
     printf '%s\n' "$admin" >"$tmp/admin"
     printf 'Read the temporary admin token with: cat %q\n' "$tmp/admin"
 fi
-printf 'Press Enter or Ctrl+C to stop and remove this disposable workspace.\n'
+if ! $keep; then printf 'Press Enter or Ctrl+C to stop and remove this disposable workspace.\n'; fi
 read -r _ || true
