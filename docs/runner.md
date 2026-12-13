@@ -172,6 +172,7 @@ Each registration defaults to zero cost. Use `--cost-units` on registration or s
 | Configure a fixed charge per acquisition | `python3 botarch.py bot-settings BOT_ID --cost-units 2` |
 | Suspend one bot and invalidate its lease | `python3 botarch.py bot-settings BOT_ID --status offline` |
 | Permanently revoke a worker | `python3 botarch.py bot-settings BOT_ID --revoke` |
+| Replace a revoked assignment on a paused goal | [Inspect pending work before replacing the bot](operations.md#replace-a-revoked-bot) |
 | Invalidate all active leases and prevent new ones | `python3 botarch.py controls --stop` |
 | Allow new claims after checking for external effects | `python3 botarch.py controls --resume` |
 

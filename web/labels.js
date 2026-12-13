@@ -1,5 +1,12 @@
 // Interface text only. Goal, bot and decision content stays in its original language.
 const labels = {
+  replaceBot: ["Replace bot", "替换 Bot", "ボットを交代"],
+  replacement: ["New identity", "新身份", "新しい担当"],
+  chooseReplacement: ["Choose a bot", "选择接任的 Bot", "ボットを選択"],
+  pauseToReplace: ["Pause this goal to replace the revoked bot.", "暂停此目标后可以替换已撤销的 Bot。", "目標を一時停止すると失効したボットを交代できます。"],
+  noReplacement: ["Register a bot with the same capabilities and an equal or lower cost.", "请注册能力相同、单次费用不高于原值的 Bot。", "同じ能力を持ち、費用が元のボット以下の担当を登録してください。"],
+  pendingTransfer: ["Unfinished work to confirm", "需要确认的未完成工作", "未完了の作業を確認"],
+  replacementScope: ["The replacement can take assigned work after you resume. A coordinator also receives the goal context. Private mail and file grants stay with the old identity. Pending decisions still require review.", "恢复目标后，新身份可接手相应工作。总 Bot 也会收到目标上下文。私信和文件授权不会转移，待审批事项仍需确认。", "再開後、後任が担当作業を引き継ぎます。調整役には目標の履歴も渡されます。個別メッセージとファイル権限は引き継がれず、承認待ちの提案はそのまま残ります。"],
   futureReaders: ["Readers of new work files","新成果附件的读者","新しい成果ファイルの閲覧者"],
   readerHelp: ["Share future completion attachments with selected specialists. Existing files keep their own permissions.","只对今后完成工作时提交的附件生效，已有文件保留各自的权限。","今後の作業完了時に添付されるファイルにのみ適用されます。既存のファイルの権限は変わりません。"],
   channels: ["Message channels","消息通道","メッセージチャネル"],

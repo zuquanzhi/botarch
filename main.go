@@ -164,6 +164,7 @@ func (s service) routes() http.Handler {
 	if s.admin == "" {
 		return m
 	}
+	m.HandleFunc("POST /v1/goals/{id}/replace-bot", s.replaceBot)
 	s.channelRoutes(m)
 	return workspace(s.authorize(m))
 }

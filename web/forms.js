@@ -150,6 +150,22 @@ export function editPriority(goal, bots, send) {
   });
 }
 
+export function replaceBot(goal, previous, candidates, send) {
+  const target = choice([["", t("chooseReplacement")], ...candidates.map(bot =>
+    [bot.id, bot.name + " #" + bot.id + " · " + t("units") + " " + bot.cost_units])]);
+  target.required = true;
+  const pending = goal.items.filter(i => ["queued", "leased"].includes(i.state));
+  const review = pending.map(i => el("li", "pre", "#" + i.id + " · " + i.capability + " · " + i.instruction));
+  modal("replaceBot", "replaceBot", [
+    el("strong", "", goal.title + " · " + previous.name + " #" + previous.id),
+    el("p", "muted", t("replacementScope")), field("replacement", target),
+    el("h3", "", t("pendingTransfer") + " · " + pending.length),
+    pending.length ? el("ul", "", review) : null,
+  ], () => send("/goals/" + goal.id + "/replace-bot", {
+    from_bot_id: previous.id, to_bot_id: Number(target.value), unfinished_items: pending.map(i => i.id),
+  }));
+}
+
 export function reviewItem(item, report, send) {
   const rating = number(4, 1, 5);
   const feedback = text("comment", 2048, true);

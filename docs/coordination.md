@@ -30,6 +30,8 @@ The administrator names a registered `coordinate` bot when creating the goal. On
 
 A backup becomes eligible when a coordination lease expires or when a queued turn is at least two minutes old. The primary remains eligible. Either one must acquire the item in PostgreSQL, and the normal slot, deadline and attempt limits still apply. A busy or slow coordinator with a valid lease keeps it. Each new turn starts with the primary again.
 
+If a trusted identity is permanently revoked, [replace its assignment](operations.md#replace-a-revoked-bot) while the goal is paused. A takeover of a single expired lease does not change the assigned team.
+
 The coordinator receives the current instruction and a `context` object with the goal title, category, constraints, priority, `success_criteria`, optional `target_at`, available specialist capabilities, preauthorized capabilities and remaining automatic steps. The latest `plan` and `last_report` carry progress across rounds. `round_request` is the opening instruction of the current round. `round_steps` counts finished, blocked or cancelled work by capability since the last report.
 
 The last eight terminal items appear in `history` in chronological order. Each entry includes the item's source, branch index, bot ID, reason, result, review and any decision, reply or skip explanation. The full timeline remains available to the administrator. A coordinator must describe any facts a later specialist needs or use an explicitly shared file.

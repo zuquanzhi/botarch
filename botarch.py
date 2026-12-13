@@ -265,6 +265,10 @@ def run(client, args):
     if cmd == "disconnect":
         client.call(f"channels/{args.id}", None, 204, "DELETE")
         return {"id": args.id, "action": cmd}
+    if cmd == "replace-bot":
+        body = dict(from_bot_id=args.old, to_bot_id=args.new, unfinished_items=args.items)
+        client.call(f"goals/{args.id}/replace-bot", body, 204)
+        return {"id": args.id, "action": cmd, "status": "paused"}
     if cmd in ("controls", "bot-settings"):
         keys = (("stopped", "daily_limit_units", "review_capabilities") if cmd == "controls" else
                 ("status", "cost_units", "revoke"))
@@ -363,6 +367,12 @@ def parser():
         sub.add_parser(name, help="List " + name)
     disconnect = sub.add_parser("disconnect", help="Permanently revoke a channel credential")
     disconnect.add_argument("id", type=int, metavar="CHANNEL_ID")
+    replace = sub.add_parser("replace-bot", help="Replace a revoked identity on one paused goal")
+    replace.add_argument("id", type=int, metavar="GOAL_ID")
+    replace.add_argument("old", type=int, metavar="REVOKED_BOT_ID")
+    replace.add_argument("new", type=int, metavar="NEW_BOT_ID")
+    replace.add_argument("--items", type=int, nargs="*", default=[], metavar="ID",
+                         help="Confirm every currently queued or leased item ID")
     controls = sub.add_parser("controls", help="Change workspace policy. Stop invalidates all live leases.")
     state = controls.add_mutually_exclusive_group()
     state.add_argument("--stop", dest="stopped", action="store_true", default=None)

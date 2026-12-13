@@ -42,6 +42,7 @@ Use `http://127.0.0.1:8080/v1` as the default base. In auth mode send `Authoriza
 | `GET /goals` | Goal summaries ordered by descending priority and then ID. Includes coordinator IDs, automatic usage, `work_completed`, `unfinished`, `pending` and `latest_item_id`. |
 | `GET /goals/{id}` | Goal and policy, counters, ordered `items` with results and attempts, and `decisions`. No live token is returned. |
 | `PATCH /goals/{id}` | Set `priority`, `status` (`active`, `paused`, `closed`), `adaptive`, `budget_units`, `artifact_readers` or `target_at`. Set `target_at` to an empty string to clear it. Returns `204`. |
+| `POST /goals/{id}/replace-bot` | Authenticated owner only. Send `from_bot_id`, `to_bot_id` and `unfinished_items`, the exact IDs of all queued or leased items, including expired leases. Returns `204` and keeps the goal paused. See [replacing a revoked bot](operations.md#replace-a-revoked-bot). |
 | `POST /goals/{id}/items` | `capability` and `instruction` for a manual goal. Returns `201` with `id`. Coordinated goals reject manually inserted steps. |
 | `POST /goals/{id}/messages` | `report_id` of the latest unanswered report and a `message`. Starts one new coordinator turn and returns `204`. |
 | `GET /inbox` | Arrays of pending `decisions`, exhausted `stalled` items, `unmatched` capabilities, `waiting` items with no recent worker poll and policy `holds`. |

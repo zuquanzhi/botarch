@@ -1,5 +1,5 @@
 import { el, t, icon, button, link, avatar, date, pill, empty } from "./ui.js";
-import { addWork, closeGoal, editPriority, messageForm, reviewItem } from "./forms.js";
+import { addWork, closeGoal, editPriority, messageForm, replaceBot, reviewItem } from "./forms.js";
 
 function reviewReason(entry) {
   if (entry.reason === "Automatic step limit reached") return t("limit");
@@ -93,6 +93,24 @@ export function archive(goals) {
         el("span", "muted", t("results") + " · " + goal.work_completed))))) : empty("emptyArchive"));
 }
 
+function replacements(goal, bots, send) {
+  if (goal.status === "closed") return [];
+  const assigned = [goal.coordinator_id, goal.backup_coordinator_id, ...goal.worker_ids];
+  return bots.filter(old => old.revoked_at && assigned.includes(old.id)).map(old => {
+    const roles = new Set(old.capabilities);
+    const eligible = bots.filter(b => b.status === "ready" && b.authenticated &&
+      b.cost_units <= old.cost_units && b.capabilities.every(cap => roles.has(cap)) &&
+      [...roles].every(cap => b.capabilities.includes(cap)) &&
+      !(old.id === goal.backup_coordinator_id && b.id === goal.coordinator_id));
+    const card = el("div", "panel summary", el("div", "row", pill("revoked"),
+      el("strong", "", old.name + " #" + old.id)), el("p", "muted", old.capabilities.join(" · ")));
+    if (!eligible.length) card.append(el("p", "", t("noReplacement")));
+    else if (goal.status !== "paused") card.append(el("p", "", t("pauseToReplace")));
+    else card.append(button("replaceBot", () => replaceBot(goal, old, eligible, send)));
+    return card;
+  });
+}
+
 function context(goal, bots, send) {
   const lead = bots.find(bot => bot.id === goal.coordinator_id);
   const backup = bots.find(bot => bot.id === goal.backup_coordinator_id);
@@ -131,7 +149,7 @@ function context(goal, bots, send) {
   const involved = new Set(goal.items.flatMap(item => item.attempts.map(attempt => attempt.bot_id)));
   if (lead) involved.add(lead.id);
   const members = bots.filter(bot => involved.has(bot.id));
-  return el("div", "context", panel,
+  return el("div", "context", replacements(goal, bots, send), panel,
     members.length ? el("div", "panel", el("h3", "", t("participants")), members.map(bot => botRow(bot))) : null,
     goal.status !== "closed" ? button("close", () => closeGoal(goal, send), "plain close", "archive") : null);
 }

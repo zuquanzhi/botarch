@@ -34,6 +34,41 @@ pg_dump -Fc --file="$backup_dir/botarch.dump" --dbname=botarch
 pg_restore --list "$backup_dir/botarch.dump" > "$backup_dir/contents.txt"
 ```
 
+### When using the local starter
+
+The optional [retained starter](runner.md#keep-a-local-workspace) uses a named Docker volume and a foreground container with the same name. The default private directory is `.botarch/local`. Back up its `admin`, `password`, `port`, `workspace.json`, `ready` and `team` files together, including any watcher files stored there. Do not commit them.
+
+While that workspace is running and stopped for maintenance in **Controls**, the following commands create a database archive using the client inside the PostgreSQL container. Use a separate private terminal. Avoid making other changes during the copy.
+
+```bash
+umask 077
+state="${BOTARCH_WORKSPACE_DIR:-.botarch/local}"
+container="$(cat "$state/ready")"
+backup_dir="$(mktemp -d "$HOME/botarch-backup.XXXXXXXX")"
+docker exec "$container" pg_dump -U postgres -Fc postgres > "$backup_dir/botarch.dump"
+docker exec -i "$container" pg_restore --list < "$backup_dir/botarch.dump" > "$backup_dir/contents.txt"
+```
+
+To rehearse restoration, use a separate empty database and the manual service configuration below. Store an independent backup away from the retained volume. Docker administrators can access the volume's contents.
+
+## Replace a revoked bot
+
+If the same credential should work again, take the worker **offline** temporarily and enable it when ready. Permanent revocation cannot be undone. For an unrestricted specialist pool another eligible registration can take the work normally.
+
+When a goal explicitly names a revoked specialist or coordinator, the owner can grant its **role on this goal** to a different ready identity. Register a trusted replacement with the same capability set and equal or lower configured cost. Pause the affected goal and allow any other live leases to finish. Use **Replace bot** in the goal details. Check the destination and every outstanding instruction before confirming. A designated backup can take over the primary role.
+
+For the CLI, replace all IDs with values from the workspace. The last argument lists every queued or leased item, even an expired one. Omit `--items` only when there are none.
+
+```bash
+python3 botarch.py pause GOAL_ID
+python3 botarch.py --json show GOAL_ID
+python3 botarch.py replace-bot GOAL_ID REVOKED_BOT_ID NEW_BOT_ID --items ITEM_ID
+python3 botarch.py --json show GOAL_ID
+python3 botarch.py resume GOAL_ID
+```
+
+The transaction keeps the goal paused. It preserves the old attempts, step limits, budget and pending decisions. A replacement may pick up already authorized work on resume. A coordinator receives the usual bounded context. The previous bot's private messages, memory and file grants do not transfer. Regrant individual files or grant future completion access separately if needed. Other goals retain their original settings. The control log records the old ID, new ID and confirmed work IDs.
+
 ## Restore without starting twice
 
 Restore a trusted archive into a **new empty database** on an isolated host or local instance. Keep the old API, workers, relays and schedulers stopped. Only restore archives from sources you trust. [PostgreSQL's restore guide](https://www.postgresql.org/docs/16/app-pgrestore.html) describes required privileges, ownership and transaction behavior.
