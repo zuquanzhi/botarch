@@ -162,6 +162,7 @@ def chat(client, goal_id):
             if pending["kind"] == "approval":
                 proposal = next(i["result"] for i in goal["items"] if i["id"] == pending["item_id"])
                 print(json.dumps(proposal, ensure_ascii=False, indent=2))
+                print("Approval permits one attempt by any matching bot at claim time.")
                 reply = input("Type approve, reject <reason>, or Enter to leave pending > ").strip()
                 if not reply:
                     return

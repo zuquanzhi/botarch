@@ -131,7 +131,7 @@ endpoint = "http://127.0.0.1:9002/work"
 key_env = "BOTARCH_ADAPTER_FEEDBACK"
 ```
 
-Supply the second service's dedicated bearer via `BOTARCH_ADAPTER_FEEDBACK` when running the team, or omit `key_env` if the receiver requires no bearer. The setting must name a `BOTARCH_ADAPTER_*` variable. Only the selected key is forwarded to its adapter. A standalone runner uses `BOTARCH_ADAPTER_TOKEN`. Keep control-plane and provider secrets separate.
+Supply the second service's dedicated bearer via `BOTARCH_ADAPTER_FEEDBACK` when running the team, or omit `key_env` if the receiver requires no bearer. The setting must name a `BOTARCH_ADAPTER_*` variable. Only the selected key is forwarded to its adapter. The launcher rejects an adapter key matching any loaded team identity or a supplied control-plane credential before starting workers. A standalone runner uses `BOTARCH_ADAPTER_TOKEN`. Keep control-plane and provider secrets separate.
 
 Loopback IP destinations are allowed by default. For an operator-approved remote endpoint use HTTPS and explicitly pass `--allow-remote` to both `team.py init` and `team.py run`, or to a standalone HTTP runner. Check each configured destination first. This grants permission to forward assignment content, including the bounded goal history on coordinator turns. The bridge rejects credentials embedded in URLs, query strings, fragments and redirects. It reads at most 65,536 bytes of response data and the final executor output must fit within 8,192 bytes.
 

@@ -1,9 +1,10 @@
 """Team settings must be explicit and local by default."""
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import botarch
@@ -42,6 +43,21 @@ endpoint = "http://127.0.0.1:9090/work"
         parsed = self.load(config + 'key_env = "BOTARCH_ADAPTER_RESEARCH"', True)["reader"]
         self.assertIn("--allow-remote", parsed.options)
         self.assertEqual(parsed.key_env, "BOTARCH_ADAPTER_RESEARCH")
+
+    def test_never_forward_peer_credentials_as_adapter_tokens(self):
+        members = self.load(self.config + 'key_env = "BOTARCH_ADAPTER_READER"\n' +
+                            self.config.replace("reader", "reviewer"))
+        state = self.path.parent
+        for name in members:
+            (state / (name + ".bot.json")).touch()
+        me = [dict(id=n, name=name, capabilities=["research"]) for n, name in enumerate(members, 1)]
+        identities = [(row["id"], botarch.DEFAULT_URL, "local-" + row["name"]) for row in me]
+        for credential in ("local-reader", "local-reviewer", "admin-token"):
+            with patch.object(team, "identity", side_effect=identities), \
+                    patch.object(botarch.Client, "get", side_effect=me), \
+                    patch.dict(os.environ, BOTARCH_ADMIN_TOKEN="admin-token", BOTARCH_ADAPTER_READER=credential):
+                with self.assertRaisesRegex(ValueError, "dedicated BOTARCH_ADAPTER_READER"):
+                    team.prepare(members, state, botarch.DEFAULT_URL, False)
 
     def test_resolve_executable_relative_to_toml(self):
         fixture = self.path.with_name("sample")

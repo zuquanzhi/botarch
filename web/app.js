@@ -160,7 +160,7 @@ function render() {
   else if (page === "archive") content.replaceChildren(archive(goals));
   else if (page === "inbox") {
     content.replaceChildren(el("section", "collection", el("h1", "", t("inbox")),
-      entries.length ? entries.map(entry => notice(entry, null, true)) : empty("emptyInbox", "emptyInboxHint")));
+      entries.length ? entries.map(entry => notice(entry, bots)) : empty("emptyInbox", "emptyInboxHint")));
   } else if (!goal) {
     content.replaceChildren(empty("emptyGoals", "emptyHint", button("newGoal", createGoal, "primary", "plus")));
   } else {

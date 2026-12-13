@@ -54,7 +54,9 @@ The scheduler chooses an eligible bot. A coordinator cannot select a bot ID, gra
 | `routine` | Automatic only when the exact capability appears in `auto_capabilities` and `auto_used < auto_limit` |
 | `budget`, `permission`, `direction`, `external`, `irreversible` | Create an approval request with the declared risk and the original instruction |
 
-The default automatic step limit is zero. A nonempty allowlist requires a limit of 1–100. One automatic delegation consumes one step when queued. Retries do not consume additional steps. Approvals, answers, reports and follow-ups do not reset this goal-wide counter. An approval allows one attempt at the recorded instruction. Rejecting sends your explanation back to the coordinator.
+The default automatic step limit is zero. A nonempty allowlist requires a limit of 1–100. One automatic delegation consumes one step when queued. Retries do not consume additional steps. Approvals, answers, reports and follow-ups do not reset this goal-wide counter.
+
+An approval permits **one attempt at the recorded instruction by any matching bot at claim time**. The workspace lists current registrations. The pool can change before a claim. Assign a dedicated capability to a restricted executor if only that executor should receive a particular kind of work. Rejecting sends your explanation back to the coordinator.
 
 **The risk label comes from the coordinator.** The controller enforces the label and capability policy. It cannot infer all real effects of free-form instructions or measure model spend. Give each executor the minimum tool permissions it needs, keep sensitive capabilities out of the automatic list and set any financial limits at the execution boundary. Coordinator calls themselves can also cost money when connected to a paid provider.
 

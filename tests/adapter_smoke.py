@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -100,6 +101,84 @@ def scenario():
     print("PASS CLI, user question, loopback chat and webhook, scoped context, credential isolation")
 
 
+def mixed_team():
+    """Reuse the two existing identities under one supervisor with distinct adapter bearers."""
+    config = root / "team.toml"
+    config.write_text(f"""
+[[bots]]
+name = "lead"
+mode = "chat"
+capabilities = ["coordinate"]
+model = "synthetic"
+endpoint = "{endpoint}/chat"
+key_env = "BOTARCH_ADAPTER_LEAD"
+backoff = 0.2
+
+[[bots]]
+name = "researcher"
+mode = "webhook"
+capabilities = ["research"]
+endpoint = "{endpoint}/work"
+key_env = "BOTARCH_ADAPTER_RESEARCH"
+backoff = 0.2
+""", encoding="utf-8")
+    keys = {path: secrets.token_urlsafe(24) for path in ["/chat", "/work"]}
+    args = [sys.executable, "-B", "team.py", "run", str(config), "--url", base, "--state", str(root)]
+    env = dict(PATH=os.defpath, LANG="C.UTF-8", BOTARCH_ADAPTER_LEAD=keys["/chat"],
+               BOTARCH_ADAPTER_RESEARCH=keys["/work"])
+
+    def exchange(path, result):
+        actual, headers, raw = requests.get(timeout=15)
+        assert actual == path and headers["Authorization"] == "Bearer " + keys[path]
+        for secret in (admin, *bot_tokens, *keys.values(), "lease_token", "bot_token", "expires_at"):
+            assert secret.encode() not in raw
+            if secret != keys[path]:
+                assert secret not in str(headers)
+        body = json.loads(raw)
+        if path == "/chat":
+            replies.put((200, {"choices": [{"message": {"content": json.dumps(result)}}]}))
+            return json.loads(body["messages"][1]["content"])
+        replies.put((200, {"result": result}))
+        return body
+
+    def wait_for_goal(condition):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            snapshot = cli("show", goal_id)
+            if condition(snapshot):
+                return snapshot
+            time.sleep(.1)
+        raise AssertionError("expected coordinator state did not arrive")
+
+    team = subprocess.Popen(args, env=env, start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        goal_id = cli("goal", "Second synthetic goal", "--lead", "auto",
+                      "--auto", "research", "--limit", 2)["id"]
+        proposal = dict(action="delegate", risk="budget", capability="research",
+                        instruction="Compare two synthetic plans", reason="Review the documented cost")
+        turn = exchange("/chat", proposal)
+        assert turn["goal_id"] == goal_id and turn["context"]["history"] == []
+        pending = wait_for_goal(lambda g: g["decisions"])
+        review, = pending["decisions"]
+        assert review["status"] == "pending" and review["reason"] == "Declared risk: budget"
+        assert pending["total"] == 1 and pending["auto_used"] == 0 and requests.empty()
+        cli("approve", review["id"])
+        finding = {"finding": "Both fixtures have zero cost."}
+        work = exchange("/work", finding)
+        assert work["instruction"] == proposal["instruction"] and "context" not in work
+        final = exchange("/chat", dict(action="report", message="No charges."))
+        assert final["context"]["history"][-1]["result"] == finding
+        goal = wait_for_goal(lambda g: g["completed"] == 3)
+        assert goal["status"] == "active" and goal["items"][1]["max_attempts"] == 1
+        assert goal["work_completed"] == 1 and goal["auto_used"] == 0
+    finally:
+        team.terminate()
+        out, err = team.communicate(timeout=10)
+    assert team.returncode == 0 and requests.empty() and replies.empty()
+    assert all(secret.encode() not in out + err for secret in (admin, *bot_tokens, *keys.values()))
+    print("PASS supervised chat + webhook, separate adapter keys, risk review and one approved attempt")
+
+
 bot_tokens = []
 with tempfile.TemporaryDirectory() as folder, HTTPServer(("127.0.0.1", 0), Endpoint) as server:
     root = Path(folder)
@@ -108,6 +187,7 @@ with tempfile.TemporaryDirectory() as folder, HTTPServer(("127.0.0.1", 0), Endpo
     thread.start()
     try:
         scenario()
+        mixed_team()
     finally:
         server.shutdown()
         thread.join()

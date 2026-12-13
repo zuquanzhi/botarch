@@ -101,6 +101,8 @@ async function exercise(browser) {
     "Explain how to fix an incomplete setup before the first run.");
   await refresh();
   await see("Approval needed");
+  await see("Approves one attempt by any matching bot at claim time.");
+  assert.equal(await page.locator(".matching").innerText(), "Matching registrations now · Quill #" + writer.id);
   await see("2 / 2");
   await fit();
   assert.equal((await api(path)).work_completed, 2);
@@ -144,6 +146,10 @@ async function exercise(browser) {
   assert.equal(answer.instruction, "Linux");
   await refresh();
   await see("Declared risk · External action");
+  const otherWriter = await register("Scribe", "writing");
+  await refresh();
+  assert.equal(await page.locator(".matching").innerText(),
+    "Matching registrations now · Quill #" + writer.id + ", Scribe #" + otherWriter.id);
   await button("Decline").click();
   await page.locator("[name=message]").fill("Keep this local.");
   await submit("Decline");

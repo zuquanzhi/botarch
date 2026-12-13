@@ -68,6 +68,8 @@ const labels = {
   teamEmpty: ["Register workers with team.py init.", "请使用 team.py init 注册团队。", "team.py init でワーカーを登録してください。"],
   question: ["Question for you", "总 Bot 提问", "確認事項"],
   approval: ["Approval needed", "待你批准", "承認が必要です"],
+  approvalScope: ["Approves one attempt by any matching bot at claim time.", "仅授权执行一次。领取时符合条件的任一 Bot 都可以执行。", "取得時に条件を満たすいずれかのボットに 1 回だけ実行を許可します。"],
+  eligible: ["Matching registrations now", "当前匹配的注册身份", "現在の登録候補"],
   approve: ["Approve once", "仅批准本次", "今回のみ承認"],
   reject: ["Decline", "拒绝", "却下"],
   reply: ["Answer", "回答", "回答"],

@@ -84,6 +84,7 @@ def load_team(path, allow_remote=False):
 def prepare(team, state, url, initialize):
     """Check all existing identities before creating any missing ones."""
     admin = os.environ.pop("BOTARCH_ADMIN_TOKEN", "")
+    workspace_tokens = {admin, os.environ.get("BOTARCH_BOT_TOKEN", "")}
     workspace = botarch.Client(url, admin)
     if initialize and not admin:
         raise ValueError("init requires BOTARCH_ADMIN_TOKEN")
@@ -95,6 +96,7 @@ def prepare(team, state, url, initialize):
                 raise ValueError(f"missing identity for {member.name}. Run team.py init first")
             continue
         bot_id, origin, token = identity(member.out)
+        workspace_tokens.add(token)
         if origin != url:
             raise ValueError(f"{member.name} belongs to a different API origin")
         me = botarch.Client(origin, token).get("me")
@@ -108,7 +110,8 @@ def prepare(team, state, url, initialize):
         member.env = {"PATH": os.defpath, "LANG": "C.UTF-8"}
         if member.key_env and not initialize:
             token = os.environ.get(member.key_env, "")
-            if not token or token == admin:
+            if (not token or token in workspace_tokens or not token.isascii()
+                    or not token.isprintable() or any(c.isspace() for c in token)):
                 raise ValueError(f"set the dedicated {member.key_env} for {member.name}")
             member.env["BOTARCH_ADAPTER_TOKEN"] = token
         print(f"#{member.id} {member.name} · {', '.join(member.capabilities)}", flush=True)

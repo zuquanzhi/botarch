@@ -16,7 +16,8 @@ export function pending(inbox) {
   ];
 }
 
-export function notice(entry, actions, standalone = false) {
+export function notice(entry, bots, actions) {
+  const standalone = !actions;
   const { proposal, kind, item_id, goal_id, goal_status } = entry;
   const capability = proposal?.capability || entry.capability;
   const instruction = proposal?.instruction || entry.instruction || proposal?.message;
@@ -29,7 +30,11 @@ export function notice(entry, actions, standalone = false) {
     standalone ? link("goal/" + goal_id, entry.title) : null,
     instruction ? el("p", "pre", instruction) : null);
   if (kind === "approval") {
-    card.append(el("p", "muted pre", proposal.reason), el("div", "review", reviewReason(entry)));
+    const matching = bots.filter(bot => bot.status === "ready" && bot.authenticated &&
+      bot.capabilities.includes(capability)).map(bot => bot.name + " #" + bot.id);
+    card.append(el("p", "muted pre", proposal.reason), el("div", "review", reviewReason(entry)),
+      el("p", "muted small", t("approvalScope")),
+      el("p", "muted small matching", t("eligible"), " · ", matching.join(", ") || t("none")));
     buttons.append(
       button("approve", () => actions.act(url, { action: "approve" }), "primary", "check"),
       button("reject", () => messageForm("reject", "feedback", instruction,
@@ -193,7 +198,7 @@ export function goalView(goal, bots, entries, actions, tab, setTab) {
   const events = items.reverse().map(item => timelineItem(item, botByID, decisions.get(item.id)));
   const feed = el("div", "feed",
     goal.status === "paused" ? el("p", "banner", t("pauseHelp")) : null,
-    mine.map(entry => notice(entry, actions)), tabs,
+    mine.map(entry => notice(entry, bots, actions)), tabs,
     events.length ? el("div", "timeline", events) :
       el("p", "muted", t(tab === "activity" ? "noActivity" : "noResults")));
   return el("section", "", header, el("div", "columns", feed, context(goal, bots, actions.send)));
