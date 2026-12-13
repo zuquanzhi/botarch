@@ -77,6 +77,8 @@ func parseProposal(data []byte) (proposal, error) {
 const briefSQL = `SELECT $2::jsonb || jsonb_build_object('context',jsonb_build_object(
     'title',g.title,'constraints',g.constraints,'kind',g.kind,'priority',g.priority,
     'success_criteria',g.success_criteria,'target_at',g.target_at,
+    'last_report',(SELECT result->>'message' FROM items WHERE goal_id=g.id AND kind='coordination'
+        AND result->>'action'='report' ORDER BY id DESC LIMIT 1),
     'plan',coalesce((SELECT result->'plan' FROM items WHERE goal_id=g.id AND kind='coordination'
         AND result ? 'plan' ORDER BY id DESC LIMIT 1),'[]'::jsonb),
     'auto_capabilities',g.auto_capabilities,'auto_remaining',g.auto_limit-g.auto_used,
@@ -96,6 +98,9 @@ const briefSQL = `SELECT $2::jsonb || jsonb_build_object('context',jsonb_build_o
     ) entry),'[]'::jsonb))) FROM goals g WHERE g.id=$1`
 
 func (s service) claim(ctx context.Context, botID int64) (json.RawMessage, error) {
+	if err := s.dispatchDue(ctx, botID); err != nil {
+		return nil, err
+	}
 	var job json.RawMessage
 	err := s.withBotLock(ctx, botID, func(tx *sql.Tx) error {
 		if err := lockPolicy(ctx, tx, botID); err != nil {

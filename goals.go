@@ -170,6 +170,9 @@ func (s service) editGoal(w http.ResponseWriter, r *http.Request) {
 		if err != nil || change.Status != "closed" {
 			return err
 		}
+		if _, err = tx.ExecContext(ctx, "DELETE FROM goal_schedules WHERE goal_id=$1", id); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `UPDATE items SET state='cancelled',token=NULL,expires_at=NULL
             WHERE goal_id=$1 AND state IN ('queued','leased')`, id)
 		if err != nil {
@@ -184,8 +187,8 @@ func (s service) editGoal(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// A report ends a round. Only a user can start another one, so replaying a
-// message while its successor is pending cannot start a competing branch.
+// A report ends a round. User follow-ups and authorized reviews consume
+// the same report ID so competing coordinator branches cannot start.
 func (s service) followUp(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {

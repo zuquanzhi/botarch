@@ -74,6 +74,7 @@ func bad(w http.ResponseWriter) { respond(w, 400, map[string]string{"error": "in
 func (s service) routes() http.Handler {
 	m := http.NewServeMux()
 	s.collaborationRoutes(m)
+	s.agendaRoutes(m)
 	m.HandleFunc("GET /v1/policy", s.list("SELECT to_jsonb(p)-'id' FROM current_policy p"))
 	m.HandleFunc("PATCH /v1/policy", s.editPolicy)
 	m.HandleFunc("GET /v1/audit", s.list("SELECT coalesce(jsonb_agg(to_jsonb(log) ORDER BY id DESC),'[]'::jsonb) FROM (SELECT * FROM audit_events ORDER BY id DESC LIMIT 200) log"))
