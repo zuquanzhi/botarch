@@ -65,7 +65,8 @@ class BridgeTests(unittest.TestCase):
         args = runner.isolated_args(image, Path("/tmp/fixture"))
         self.assertEqual(args[-1], image)
         for required in ("--network=none", "--pull=never", "--read-only", "--user=65534:65534",
-                         "--cap-drop=ALL", "--security-opt=no-new-privileges", "--rm", "--cidfile"):
+                         "--cap-drop=ALL", "--security-opt=no-new-privileges", "--rm", "--cidfile",
+                         "/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777"):
             self.assertIn(required, args)
 
     def test_adapter_and_workspace_destinations_are_separate(self):

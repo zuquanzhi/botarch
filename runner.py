@@ -36,7 +36,7 @@ def isolated_args(image, cid):
     return ["docker", "run", "--rm", "--pull=never", "-i", "--cidfile", str(cid),
             "--network=none", "--read-only", "--user=65534:65534", "--cap-drop=ALL",
             "--security-opt=no-new-privileges", "--pids-limit=32", "--memory=256m", "--cpus=1",
-            "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=16m", "--workdir=/tmp", image]
+            "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777", "--workdir=/tmp", image]
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -282,7 +282,7 @@ def main():
         except ValueError as exc:
             parser.error(str(exc))
     elif opts.endpoint or opts.model or opts.allow_remote:
-        parser.error("HTTP settings require webhook or chat mode")
+        parser.error("HTTP settings require webhook, chat or A2A mode")
     elif opts.mode in ("planner", "container"):
         if opts.executable:
             parser.error("this mode does not accept --executable")

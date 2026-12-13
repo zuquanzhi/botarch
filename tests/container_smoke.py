@@ -1,16 +1,14 @@
 """Exercise a real, local-only Linux Docker worker built from scratch by CI."""
 import json
-import os
 import subprocess
 import sys
-import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from runner import Worker, isolated_args
+from runner import Worker
 
 
 image = "botarch-worker-fixture:local"
@@ -29,15 +27,7 @@ def containers():
 
 
 assert not containers()
-try:
-    report = json.loads(run("sample"))
-except ValueError:
-    # Only this trusted, synthetic scratch image may print Docker diagnostics.
-    with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(isolated_args(image, Path(tmp) / "cid"), timeout=12,
-                       env={"PATH": os.defpath, "HOME": tmp, "LANG": "C.UTF-8"},
-                       input=b'{"instruction":"diagnose"}', check=True)
-    raise
+report = json.loads(run("sample"))
 assert report["isolated"] == "sample"
 assert report["checks"] and all(report["checks"].values()), report
 opts.timeout = 3
