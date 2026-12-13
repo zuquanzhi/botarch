@@ -57,7 +57,8 @@ class Worker:
         # Construct the executor input explicitly. Never forward the claim
         # envelope, which also carries the lease token and expiry.
         public = {k: job[k] for k in ("id", "goal_id", "kind", "source_item_id", "capability",
-                                      "instruction", "reason", "context") if k in job}
+                                      "instruction", "reason", "context", "branch_index",
+                                      "messages", "memory", "artifacts") if k in job}
         structured = self.opts.mode in ("json", "webhook", "chat")
         turn = job.get("kind") == "coordination"
         prompt = job["instruction"]

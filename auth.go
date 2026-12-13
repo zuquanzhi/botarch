@@ -27,7 +27,7 @@ func (s service) authorize(m *http.ServeMux) http.Handler {
 			return
 		}
 		_, pattern := m.Handler(r)
-		worker := pattern == "GET /v1/me" || pattern == "POST /v1/bots/{id}/claims" || pattern == "POST /v1/items/{id}/completion" ||
+		worker := collaborationWorker(pattern) || pattern == "GET /v1/me" || pattern == "POST /v1/bots/{id}/claims" || pattern == "POST /v1/items/{id}/completion" ||
 			pattern == "POST /v1/items/{id}/renewal" || pattern == "POST /v1/items/{id}/updates"
 		digest := sha256.Sum256([]byte(token))
 		admin := sha256.Sum256([]byte(s.admin))

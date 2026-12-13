@@ -114,10 +114,15 @@ func (s service) claim(ctx context.Context, botID int64) (json.RawMessage, error
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
-		if err != nil || kind != "coordination" {
+		if err != nil {
 			return err
 		}
-		return tx.QueryRowContext(ctx, briefSQL, goalID, string(job), s.admin != "").Scan(&job)
+		if kind == "coordination" {
+			if err = tx.QueryRowContext(ctx, briefSQL, goalID, string(job), s.admin != "").Scan(&job); err != nil {
+				return err
+			}
+		}
+		return tx.QueryRowContext(ctx, deliverySQL, goalID, botID, string(job)).Scan(&job)
 	})
 	if err == nil && job == nil {
 		return nil, sql.ErrNoRows
@@ -257,7 +262,10 @@ func (s service) complete(ctx context.Context, id int64, c Completion) error {
 			}
 		}
 		err = tx.QueryRowContext(ctx, completeSQL, id, c.BotID, c.Token, string(c.Result), state).Scan(&kind)
-		if err != nil || !g.Coordinator.Valid {
+		if err != nil {
+			return err
+		}
+		if err = ackDelivered(ctx, tx, id, c.BotID); err != nil || !g.Coordinator.Valid {
 			return err
 		}
 		if kind == "coordination" {
