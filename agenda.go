@@ -69,34 +69,48 @@ func (s service) setSchedule(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 	}
 }
+
+type goalEvent struct {
+	Key     string `json:"event_key"`
+	Message string `json:"message"`
+}
+
+func (in goalEvent) valid() bool {
+	return validText(in.Key, 128) && validText(in.Message, 4096)
+}
+
+func appendEvent(ctx context.Context, tx *sql.Tx, id int64, in goalEvent) (int64, error) {
+	g, err := lockGoal(ctx, tx, id)
+	if err != nil {
+		return 0, err
+	}
+	if !g.Coordinator.Valid || g.Status == "closed" {
+		return 0, requestError{409, "open coordinated goal required"}
+	}
+	var eventID int64
+	err = tx.QueryRowContext(ctx, `INSERT INTO goal_events(goal_id,event_key,message) VALUES($1,$2,$3)
+        ON CONFLICT DO NOTHING RETURNING id`, id, in.Key, in.Message).Scan(&eventID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, requestError{409, "event already recorded"}
+	}
+	return eventID, err
+}
+
 func (s service) recordEvent(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
 	}
-	var in struct {
-		Key     string `json:"event_key"`
-		Message string `json:"message"`
-	}
-	if !decode(r, w, &in) || !validText(in.Key, 128) || !validText(in.Message, 4096) {
+	var in goalEvent
+	if !decode(r, w, &in) || !in.valid() {
 		bad(w)
 		return
 	}
 	var eventID int64
 	ctx := r.Context()
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
-		g, err := lockGoal(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		if !g.Coordinator.Valid || g.Status == "closed" {
-			return requestError{409, "open coordinated goal required"}
-		}
-		err = tx.QueryRowContext(ctx, `INSERT INTO goal_events(goal_id,event_key,message) VALUES($1,$2,$3)
-        ON CONFLICT DO NOTHING RETURNING id`, id, in.Key, in.Message).Scan(&eventID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return requestError{409, "event already recorded"}
-		}
+		var err error
+		eventID, err = appendEvent(ctx, tx, id, in)
 		return err
 	})
 	if !failure(w, err) {

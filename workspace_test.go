@@ -28,7 +28,7 @@ func TestWorkspaceBoundary(t *testing.T) {
 			t.Fatalf("bad module type: %v", w.Header())
 		}
 	}
-	for _, path := range []string{"/v1/goals", "/v1/bots", "/v1/inbox", "/v1/me", "/go.mod", "/web/", "/web/index.html", "/assets/", "/migrations/001.sql"} {
+	for _, path := range []string{"/v1/goals", "/v1/bots", "/v1/inbox", "/v1/me", "/v1/channels", "/v1/feed", "/go.mod", "/web/", "/web/index.html", "/assets/", "/migrations/001.sql"} {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 		if w.Code != 401 || w.Body.Len() != 0 {

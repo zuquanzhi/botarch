@@ -164,6 +164,7 @@ func (s service) routes() http.Handler {
 	if s.admin == "" {
 		return m
 	}
+	s.channelRoutes(m)
 	return workspace(s.authorize(m))
 }
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {

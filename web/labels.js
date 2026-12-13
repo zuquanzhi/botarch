@@ -1,5 +1,10 @@
 // Interface text only. Goal, bot and decision content stays in its original language.
 const labels = {
+  channels: ["Message channels","消息通道","メッセージチャネル"],
+  channelWarning: ["Permanently disable this channel. Already queued requests remain in the workspace.","永久停用此通道。已排队的请求会保留。","このチャネルを永久に無効にします。登録済みの依頼は残ります。"],
+  channelExpires: ["Expires","有效期至","有効期限"],
+  channelExpired: ["Expired","已过期","期限切れ"],
+  requestsUsed: ["Requests used","已用请求次数","依頼の使用回数"],
   notificationsUnavailable: ["Allow notifications in your browser to receive local alerts.","浏览器未允许通知，暂时无法显示本机提醒。","ブラウザーの通知を許可してください。"],
   disableHelp: ["Invalidate active leases and pause this bot until enabled again.","现有租约将失效，重新启用后才能领取工作。","リースを無効にし、再度有効にするまで取得を停止します。"],
   attachmentError: ["Choose a UTF-8 text file up to 32 KiB.","请选择不超过 32 KiB 的 UTF-8 文本文件。","32 KiB までの UTF-8 テキストを選択してください。"],

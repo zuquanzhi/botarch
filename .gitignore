@@ -1,6 +1,7 @@
 # Local credentials and runtime output
 .botarch/
 *.bot.json
+*.channel.json
 .env
 .env.*
 !.env.example

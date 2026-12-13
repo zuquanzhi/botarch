@@ -297,13 +297,49 @@ async function exercise(browser) {
   await page.setViewportSize({ width: 1440, height: 980 });
   await page.locator("#nav a[href='#overview']").click();
   await see("Results · 7d");
+  // Synthetic speech and notification APIs. Never request real device permissions.
+  await page.evaluate(() => {
+    window.SpeechRecognition = class {
+      static async available(options) {
+        return options.processLocally && options.langs[0] === "en-US" ? "available" : "unavailable";
+      }
+      get processLocally() { return this.local; }
+      set processLocally(value) { this.local = value; }
+      start() {
+        if (!this.local) throw new Error("only local dictation permitted");
+        this.onresult({ results: [[{ transcript: "Review the new draft." }]] });
+        this.onend();
+      }
+      abort() {}
+    };
+    window.notices = [];
+    window.Notification = class {
+      static async requestPermission() { return "granted"; }
+      constructor(name, opts) { window.notices.push([name, opts.body]); }
+    };
+  });
   await button("Queue a request").click();
   await page.locator("dialog select").selectOption(String(shared.id));
-  await page.locator("dialog [name=message]").fill("Review the new draft.");
+  await button("Dictate locally").click();
+  assert.equal(await page.locator("dialog [name=message]").inputValue(), "Review the new draft.");
+  assert.equal((await api("goals/" + shared.id + "/agenda")).events.length, 0);
   await submit("Send");
   assert.equal((await api("goals/" + shared.id + "/agenda")).events.length, 1);
   if (process.env.BOTARCH_OVERVIEW_SCREENSHOT) await page.screenshot({ path: process.env.BOTARCH_OVERVIEW_SCREENSHOT });
+  const relay = await api("channels", { name: "Local relay", goal_ids: [shared.id], event_limit: 2 });
   await page.locator("#nav a[href='#controls']").click();
+  const channel = page.locator("article").filter({ hasText: "Local relay" });
+  await channel.getByRole("button", { name: "Revoke" }).click();
+  await submit("Revoke");
+  assert.ok((await api("channels"))[0].revoked_at);
+  assert.ok(!(await page.content()).includes(relay.channel_token));
+  await button("Enable alerts").click();
+  await button("Mute alerts").waitFor();
+  await api("goals/" + other.id + "/items", { capability: "new.skill", instruction: "Private status." });
+  await refresh();
+  await refresh();
+  assert.deepEqual(await page.evaluate(() => window.notices), [["BotArch", "A new decision or delay needs attention."]]);
+  await button("Mute alerts").click();
   await page.locator(".panel").filter({ hasText: "Cost and approvals" }).getByRole("button", { name: "Edit" }).click();
   await page.locator("dialog input[type=number]").fill("20");
   await page.locator("dialog [name=review]").fill("publishing, sending");
@@ -321,7 +357,7 @@ async function exercise(browser) {
   await button("Disconnect").click();
   assert.ok(!(await page.content()).includes("Two trusted coordinators"));
   assert.deepEqual(errors, []);
-  console.log("Verified login, handoffs, decisions, lease recovery, safe text, languages, mobile layout, portfolio, policy, messages, memory, files and schedules.");
+  console.log("Verified login, handoffs, decisions, lease recovery, safe text, languages, mobile, portfolio, policy, messages, memory, files, schedules, channel revocation, mock dictation and notifications.");
 }
 
 async function offlineTour(browser) {

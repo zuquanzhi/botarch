@@ -108,7 +108,7 @@ async function refresh(force = false) {
     if (["goal", "room"].includes(page) && goalID) resources.goal = path;
     if (page === "room") Object.assign(resources, { agenda: path + "/agenda", notes: path + "/knowledge", messages: path + "/thread" });
     if (page === "overview") resources.digest = "/overview";
-    if (page === "controls") Object.assign(resources, { skills: "/skills", audit: "/audit" });
+    if (page === "controls") Object.assign(resources, { skills: "/skills", audit: "/audit", channels: "/channels" });
     const extra = Object.fromEntries(await Promise.all(Object.entries(resources).map(async ([k, p]) => [k, await api(p)])));
     const goal = extra.goal;
     if (current !== request) return;

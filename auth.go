@@ -27,16 +27,23 @@ func (s service) authorize(m *http.ServeMux) http.Handler {
 			return
 		}
 		_, pattern := m.Handler(r)
+		feed := pattern == "GET /v1/feed" || pattern == "POST /v1/feed/{id}/events"
 		worker := collaborationWorker(pattern) || pattern == "GET /v1/me" || pattern == "POST /v1/bots/{id}/claims" || pattern == "POST /v1/items/{id}/completion" ||
 			pattern == "POST /v1/items/{id}/renewal" || pattern == "POST /v1/items/{id}/updates"
 		digest := sha256.Sum256([]byte(token))
 		admin := sha256.Sum256([]byte(s.admin))
 		if subtle.ConstantTimeCompare(digest[:], admin[:]) == 1 {
-			if worker {
+			if worker || feed {
 				w.WriteHeader(403)
 				return
 			}
 			m.ServeHTTP(w, r)
+			return
+		}
+		if feed {
+			// The feed handler checks this digest, scope and expiry within
+			// the same transaction as the read or bounded event submission.
+			m.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), channelKey{}, digest[:])))
 			return
 		}
 		var id int64
@@ -82,18 +89,25 @@ func (s service) owns(w http.ResponseWriter, r *http.Request, id int64) bool {
 	}
 	return true
 }
+func issueCredential() (string, []byte, error) {
+	var secret [32]byte
+	if _, err := rand.Read(secret[:]); err != nil {
+		return "", nil, err
+	}
+	token := base64.RawURLEncoding.EncodeToString(secret[:])
+	h := sha256.Sum256([]byte(token))
+	return token, h[:], nil
+}
+
 func (s service) register(w http.ResponseWriter, r *http.Request, b Bot) {
 	var token string
 	var digest any
 	if s.admin != "" {
-		var secret [32]byte
-		if _, e := rand.Read(secret[:]); e != nil {
-			failure(w, e)
+		var err error
+		token, digest, err = issueCredential()
+		if failure(w, err) {
 			return
 		}
-		token = base64.RawURLEncoding.EncodeToString(secret[:])
-		h := sha256.Sum256([]byte(token))
-		digest = h[:]
 	}
 	var id int64
 	e := s.db.QueryRowContext(r.Context(), "INSERT INTO bots(name,capabilities,status,credential_hash,cost_units) VALUES($1,$2,$3,$4,$5) RETURNING id", b.Name, b.Capabilities, b.Status, digest, b.CostUnits).Scan(&id)

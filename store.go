@@ -43,6 +43,9 @@ var sharing string
 //go:embed migrations/011.sql
 var reviews string
 
+//go:embed migrations/012.sql
+var channels string
+
 func migrate(ctx context.Context, db *sql.DB) error {
 	tx, e := db.BeginTx(ctx, nil)
 	if e != nil {
@@ -57,7 +60,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if e != nil {
 		return e
 	}
-	for i, statement := range []string{initial, credentials, capacityIndex, coordination, presence, standby, blockers, safeguards, parallelWork, sharing, reviews} {
+	for i, statement := range []string{initial, credentials, capacityIndex, coordination, presence, standby, blockers, safeguards, parallelWork, sharing, reviews, channels} {
 		var applied bool
 		e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM botarch_versions WHERE version=$1)", i+1).Scan(&applied)
 		if e != nil {

@@ -7,13 +7,14 @@ import stat
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path, PureWindowsPath
 from urllib.parse import urlsplit
 
 
 DEFAULT_URL = "http://127.0.0.1:8080"
-LIST_COMMANDS = ("goals", "bots", "inbox", "overview", "policy", "skills", "audit")
+LIST_COMMANDS = ("goals", "bots", "inbox", "overview", "policy", "skills", "audit", "channels")
 
 
 def identity_path(path):
@@ -211,8 +212,9 @@ def chat(client, goal_id):
             time.sleep(1)
 
 
-def register(client, args):
-    path = identity_path(args.out)
+@contextmanager
+def private_output(path):
+    path = identity_path(path)
     if path.suffix != ".json":
         raise ValueError("use a private .json identity path")
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -221,16 +223,21 @@ def register(client, args):
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as output:
             check_private_file(output.fileno())
-            body = dict(name=args.name, capabilities=args.capabilities, status="ready")
-            if getattr(args, "cost_units", None) is not None:
-                body["cost_units"] = args.cost_units
-            bot = client.call("bots", body, 201)
-            if not bot.get("bot_token"):
-                raise APIError("registration requires an auth-mode service")
-            json.dump(dict(url=args.url, id=bot["id"], bot_token=bot["bot_token"]), output)
+            yield output
     except BaseException:
         path.unlink(missing_ok=True)
         raise
+
+
+def register(client, args):
+    with private_output(args.out) as output:
+        body = dict(name=args.name, capabilities=args.capabilities, status="ready")
+        if getattr(args, "cost_units", None) is not None:
+            body["cost_units"] = args.cost_units
+        bot = client.call("bots", body, 201)
+        if not bot.get("bot_token"):
+            raise APIError("registration requires an auth-mode service")
+        json.dump(dict(url=args.url, id=bot["id"], bot_token=bot["bot_token"]), output)
     return {"id": bot["id"], "identity": str(args.out)}
 
 
@@ -252,6 +259,9 @@ def run(client, args):
         return register(client, args)
     if cmd in LIST_COMMANDS:
         return client.get(cmd)
+    if cmd == "disconnect":
+        client.call(f"channels/{args.id}", None, 204, "DELETE")
+        return {"id": args.id, "action": cmd}
     if cmd in ("controls", "bot-settings"):
         keys = (("stopped", "daily_limit_units", "review_capabilities") if cmd == "controls" else
                 ("status", "cost_units", "revoke"))
@@ -346,6 +356,8 @@ def parser():
     goal.add_argument("--limit", type=int, default=0, help="Maximum automatically delegated steps")
     for name in LIST_COMMANDS:
         sub.add_parser(name, help="List " + name)
+    disconnect = sub.add_parser("disconnect", help="Permanently revoke a channel credential")
+    disconnect.add_argument("id", type=int, metavar="CHANNEL_ID")
     controls = sub.add_parser("controls", help="Change workspace policy. Stop invalidates all live leases.")
     state = controls.add_mutually_exclusive_group()
     state.add_argument("--stop", dest="stopped", action="store_true", default=None)

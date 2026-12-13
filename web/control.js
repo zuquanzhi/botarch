@@ -88,7 +88,7 @@ function policyForm(policy, send) {
 }
 
 export function controls(data, actions) {
-  const { policy, bots, skills, audit } = data;
+  const { policy, bots, skills, audit, channels } = data;
   const { send, act } = actions;
   const stop = button(policy.stopped ? "resume" : "stop", () => {
     const change = () => send("/policy", { stopped: !policy.stopped }, "PATCH");
@@ -127,6 +127,18 @@ export function controls(data, actions) {
       stats.map(s => el("p", "", s.capability + " · " + t("completed") + " " + s.successes + "/" + s.attempts +
         " · ★ " + (s.avg_rating ?? "—") + " · " + (s.avg_seconds ?? "—") + " s"))));
     page.append(body);
+  }
+  if (channels.length) page.append(el("h2", "sub", t("channels")));
+  for (const channel of channels) {
+    const row = el("div", "row", el("strong", "grow", channel.name + " #" + channel.id));
+    if (channel.revoked_at) row.append(pill("revoked"));
+    else if (Date.parse(channel.expires_at) <= Date.now()) row.append(pill("channelExpired"));
+    else row.append(button("revoke", () => confirm("revoke", channel.name + "\n" + t("channelWarning"),
+      () => send("/channels/" + channel.id, undefined, "DELETE")), "plain"));
+    page.append(el("article", "panel summary", row,
+      el("p", "", t("goals") + " · " + channel.goal_ids.map(id => "#" + id).join(", ")),
+      el("p", "", t("requestsUsed") + " · " + channel.events_used + " / " + channel.event_limit +
+        " · " + t("channelExpires") + " ", date(channel.expires_at))));
   }
   page.append(el("h2", "sub", t("ledger")), el("div", "panel summary",
     audit.length ? audit.map(entry => el("details", "", el("summary", "", date(entry.created_at),
