@@ -270,6 +270,17 @@ summary { width: fit-content; }
 details[open] { padding-bottom: 12px; }
 .attempt { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; }
 .collection { max-width: 840px; }
+.metrics { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 14px; margin-bottom: 12px; }
+.metric strong { display: block; margin-top: 4px; font-size: 26px; }
+.sub { margin: 16px 0; font-size: 20px; }
+.summary { display: grid; gap: 10px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.summary h2 { font-size: 19px; color: var(--ink); }
+.summary h2:hover { color: var(--blue); }
+.attention-text { color: #995500; }
+.summary .preview { max-height: 320px; overflow: auto; }
+.summary button { width: fit-content; }
+.feed input[type="search"] { margin-bottom: 14px; }
+.heading .actions a { font-size: 13px; }
 .collection h1, .collection > p { margin-bottom: 20px; }
 .empty { text-align: center; padding: 14vh 0; }
 .empty svg { width: 44px; height: 44px; color: var(--blue); stroke-width: 1.4; }
@@ -304,6 +315,8 @@ fieldset p { font-size: 13px; }
   #crumbs strong { font-size: 14px; }
 }
 @media (max-width: 720px) {
+  .metrics { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .metric { margin-bottom: 4px; }
   header { height: 54px; gap: 4px; padding: 0 12px; }
   #connection { font-size: 0; }
   #language { max-width: 90px; }

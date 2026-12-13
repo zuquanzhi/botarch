@@ -1,0 +1,17 @@
+{
+  "name": "BotArch",
+  "short_name": "BotArch",
+  "start_url": "/#overview",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#10233d",
+  "icons": [
+    {
+      "src": "/assets/botarch.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

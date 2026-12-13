@@ -25,6 +25,8 @@ export function el(tag, cls, ...children) {
 }
 
 const paths = {
+  overview: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+  controls: "M4 6h6m4 0h6M4 12h10m4 0h2M4 18h2m4 0h10M10 4h4v4h-4zM14 10h4v4h-4zM6 16h4v4H6z",
   plus: "M12 5v14M5 12h14",
   inbox: "M3 13l3-9h12l3 9v7H3zM3 13h5a4 4 0 0 0 8 0h5",
   team: "M3 20a6 6 0 0 1 12 0M9 4a4 4 0 1 1 0 8 4 4 0 1 1 0-8M16 4a4 4 0 0 1 0 8M17 15a6 6 0 0 1 4 5",

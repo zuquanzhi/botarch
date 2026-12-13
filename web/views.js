@@ -191,7 +191,7 @@ function timelineItem(item, bots, decision) {
 export function goalView(goal, bots, entries, actions, tab, setTab) {
   const url = "/goals/" + goal.id;
   const last = goal.items.at(-1);
-  const buttons = el("div", "actions");
+  const buttons = el("div", "actions", link("room/" + goal.id, t("room")));
   if (goal.status !== "closed") {
     const paused = goal.status === "paused";
     const key = paused ? "resume" : "pause";

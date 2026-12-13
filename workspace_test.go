@@ -16,7 +16,7 @@ import (
 func TestWorkspaceBoundary(t *testing.T) {
 	admin := strings.Repeat("a", 32)
 	handler := service{admin: admin}.routes()
-	for _, path := range []string{"/", "/web/app.css", "/web/app.js", "/web/forms.js", "/web/ui.js", "/web/views.js", "/web/labels.js", "/assets/botarch.svg", "/assets/botarch-dark.svg"} {
+	for _, path := range []string{"/", "/web/app.css", "/web/app.js", "/web/forms.js", "/web/ui.js", "/web/views.js", "/web/labels.js", "/web/control.js", "/web/room.js", "/web/manifest.webmanifest", "/assets/botarch.svg", "/assets/botarch-dark.svg"} {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 		if w.Code != 200 || w.Body.Len() == 0 || strings.Contains(w.Body.String(), admin) ||
