@@ -1,24 +1,45 @@
 #!/usr/bin/env bash
 # The default run verifies both authenticated scenarios. --workspace leaves an
-# isolated, interactive example open until Enter. --keep retains its state.
+# authenticated workspace open until Enter. --keep retains its state.
 set -euo pipefail
 set +x
 cd "$(dirname "$0")/.."
 command -v go >/dev/null
 command -v python3 >/dev/null
+workspace_usage() {
+    echo "Usage: bash scripts/demo.sh [--restore-check | --workspace [PROJECT_DIRECTORY | --personal | --team FILE [--allow-remote]] [--keep]]" >&2
+    exit 2
+}
 keep=false
 if [[ $# -ge 2 && $1 == --workspace && ${!#} == --keep ]]; then
     keep=true
     set -- "${@:1:$#-1}"
 fi
-if (( $# > 2 )) || [[ $# -ge 1 && $1 != --workspace && $1 != --restore-check ]] ||
-        [[ ${1:-} == --restore-check && $# -ne 1 ]]; then
-    echo "Usage: bash scripts/demo.sh [--workspace [PROJECT_DIRECTORY | --personal] [--keep] | --restore-check]" >&2
-    exit 2
+remote=false
+custom=''
+config=(examples/team.toml)
+if [[ ${1:-} == --workspace ]]; then
+    case ${2:-} in
+        --team)
+            [[ $# == 3 || ( $# == 4 && $4 == --allow-remote ) ]] || workspace_usage
+            [[ -n $3 && $3 != -* ]] || workspace_usage
+            custom=$3
+            config=("$custom")
+            if (( $# == 4 )); then remote=true; config+=(--allow-remote); fi
+            ;;
+        --personal)
+            (( $# == 2 )) || workspace_usage
+            config=(examples/personal.toml)
+            ;;
+        '') (( $# == 1 )) || workspace_usage ;;
+        *)
+            [[ $# == 2 && -d $2 ]] || workspace_usage
+            config=(examples/review.toml)
+            ;;
+    esac
+elif (( $# > 0 )) && [[ $# != 1 || $1 != --restore-check ]]; then
+    workspace_usage
 fi
-personal=false
-if [[ $# -eq 2 && $2 == --personal ]]; then personal=true
-elif [[ $# -eq 2 && ! -d $2 ]]; then echo "Expected a local project directory." >&2; exit 2; fi
 
 pg_id='' server_id='' team_id='' tmp='' volume='' state='' port=0
 umask 077
@@ -70,10 +91,13 @@ start_postgres() {
 
 if $keep; then
     command -v docker >/dev/null || { echo "Docker is required for --keep." >&2; exit 1; }
-    if $personal; then state=${BOTARCH_WORKSPACE_DIR:-.botarch/personal}
+    if [[ -n $custom ]]; then state=${BOTARCH_WORKSPACE_DIR:-.botarch/custom}
+    elif [[ ${2:-} == --personal ]]; then state=${BOTARCH_WORKSPACE_DIR:-.botarch/personal}
     else state=${BOTARCH_WORKSPACE_DIR:-.botarch/local}; fi
-    volume=$(python3 -B scripts/local_state.py "$state" "${2:-}")
-    if [[ -f "$state/port" ]]; then port=$(<"$state/port"); fi
+fi
+if $keep || [[ -n $custom ]]; then
+    volume=$(python3 -B scripts/local_state.py "$state" "${2:-}" "$custom" "$remote")
+    if $keep && [[ -f "$state/port" ]]; then port=$(<"$state/port"); fi
 fi
 if [[ $# -gt 0 || -z "${BOTARCH_TEST_DATABASE_URL:-}" ]]; then
     # A workspace never uses an inherited database URL.
@@ -124,16 +148,14 @@ if [[ $1 == --restore-check ]]; then
     exit
 fi
 team=(python3 -B team.py)
-config=(examples/team.toml --state "$state/team")
-if $personal; then config=(examples/personal.toml --state "$state/team")
-elif [[ $# -eq 2 ]]; then config=(examples/review.toml --state "$state/team"); fi
+config+=(--state "$state/team")
 existing=$(BOTARCH_ADMIN_TOKEN="$admin" python3 -B - <<'PY'
 import os
 from botarch import Client
 print(len(Client(os.environ["BOTARCH_URL"], os.environ["BOTARCH_ADMIN_TOKEN"]).get("goals")))
 PY
 )
-if $keep && ! $personal && [[ -f "$state/ready" && $existing == 0 ]]; then
+if $keep && [[ -z $custom && ${2:-} != --personal && -f "$state/ready" && $existing == 0 ]]; then
     echo "The saved workspace has no goals. Check the database volume and backups." >&2
     exit 1
 fi
@@ -141,12 +163,23 @@ if [[ ! -f "$state/ready" ]]; then
     BOTARCH_ADMIN_TOKEN="$admin" "${team[@]}" init "${config[@]}"
 fi
 if $keep; then config+=(--wait-for-ready); fi
+: >"$tmp/team.log"
 "${team[@]}" run "${config[@]}" >"$tmp/team.log" &
 team_id=$!
-if ! $personal && [[ $existing -eq 0 && $# -eq 2 ]]; then
-    BOTARCH_ADMIN_TOKEN="$admin" python3 -B examples/review.py "$2" --submit --state "$state/team"
+# A recent poll may belong to the previous process. Do not advertise a
+# reopened workspace until this supervisor has checked the identity files.
+for ((i=0;i<300;i++)); do
+    if grep -Fqx 'Team prepared.' "$tmp/team.log"; then break; fi
+    if ! kill -0 "$team_id" 2>/dev/null; then break; fi
+    sleep 0.1
+done
+if ! grep -Fqx 'Team prepared.' "$tmp/team.log" || ! kill -0 "$team_id" 2>/dev/null; then
+    echo "Team startup failed. Check the configuration, credentials and worker identities." >&2
+    exit 1
 fi
-if $personal; then
+if [[ -n $custom ]]; then
+    printf 'Custom team prepared. %s existing goals. No sample tasks were submitted.\n' "$existing"
+elif [[ ${2:-} == --personal ]]; then
     BOTARCH_ADMIN_TOKEN="$admin" python3 -B - <<'PY'
 import os
 import time
@@ -163,6 +196,8 @@ else:
     print("Some team members have not polled. Check Team and Controls.")
 print("Choose New goal to work with feedback, tasks, expense totals or Python snippets.")
 PY
+elif [[ $existing == 0 && $# == 2 ]]; then
+    BOTARCH_ADMIN_TOKEN="$admin" python3 -B examples/review.py "$2" --submit --state "$state/team"
 elif [[ $existing -eq 0 ]]; then
 BOTARCH_ADMIN_TOKEN="$admin" python3 -B - <<'PY'
 import os

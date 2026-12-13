@@ -47,5 +47,6 @@ class DocumentationTests(unittest.TestCase):
             source = (ROOT / name).read_text(encoding="utf-8")
             with self.subTest(name=name):
                 for entry in ("assets/hero.svg", "bash scripts/demo.sh --workspace .", "docs/try.html",
-                              "assets/workspace.png", "first-run.md", "CONTRIBUTING.md", "LICENSE"):
+                              "assets/workspace.png", "first-run.md", "CONTRIBUTING.md", "LICENSE",
+                              "examples/mixed.toml", "--workspace --team my-team.toml --keep"):
                     self.assertIn(entry, source)

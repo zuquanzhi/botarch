@@ -53,3 +53,57 @@ class RetainedStateTests(unittest.TestCase):
         (self.path / "admin").chmod(0o644)
         with self.assertRaisesRegex(ValueError, "private file"):
             local_state.prepare(self.path, str(self.project))
+
+    def custom(self):
+        path = self.project / "trusted team.toml"
+        path.write_text("""[[bots]]
+name = "lead"
+capabilities = ["coordinate"]
+mode = "planner"
+
+[[bots]]
+name = "reader"
+capabilities = ["research"]
+mode = "webhook"
+endpoint = "http://127.0.0.1:8100/work"
+key_env = "BOTARCH_ADAPTER_READER"
+""", encoding="utf-8")
+        return path
+
+    def test_team_checks_keys_and_remote_opt_in_before_provisioning(self):
+        path = self.custom()
+        with patch.object(local_state, "volume_label") as lookup, patch.dict(os.environ, clear=True):
+            with self.assertRaisesRegex(ValueError, "BOTARCH_ADAPTER_READER"):
+                local_state.prepare(self.path, "--team", path)
+            os.environ["BOTARCH_ADAPTER_READER"] = "fixture"
+            os.environ["BOTARCH_ADMIN_TOKEN"] = "fixture"
+            with self.assertRaisesRegex(ValueError, "BOTARCH_ADAPTER_READER"):
+                local_state.prepare(self.path, "--team", path)
+            del os.environ["BOTARCH_ADMIN_TOKEN"]
+            path.write_text(path.read_text().replace("http://127.0.0.1:8100", "https://example.invalid"))
+            with self.assertRaises(ValueError):
+                local_state.prepare(self.path, "--team", path)
+            self.assertEqual(local_state.prepare(None, "--team", path, allow_remote=True), "")
+            lookup.assert_not_called()
+            self.assertFalse(self.path.exists())
+
+    def test_custom_workspace_preserves_origin_and_rejects_shared_credentials(self):
+        path = self.custom()
+        with patch.object(local_state, "volume_label", side_effect=lambda name: name), \
+                patch.dict(os.environ, BOTARCH_ADAPTER_READER="adapter-only-fixture"):
+            volume = local_state.prepare(self.path, "--team", path)
+            local_state.write(self.path / "port", "8101")
+            local_state.write(self.path / "ready", volume)
+            self.assertNotIn("adapter-only-fixture", (self.path / "workspace.json").read_text())
+            os.environ["BOTARCH_ADAPTER_READER"] = "rotated"
+            self.assertEqual(local_state.prepare(self.path, "--team", path), volume)
+            other = path.with_name("other.toml")
+            other.write_bytes(path.read_bytes())
+            with self.assertRaisesRegex(ValueError, "another project"):
+                local_state.prepare(self.path, "--team", other)
+            with self.assertRaisesRegex(ValueError, "another project"):
+                local_state.prepare(self.path, "--personal")
+            for filename in ("admin", "password"):
+                os.environ["BOTARCH_ADAPTER_READER"] = local_state.read(self.path / filename)
+                with self.assertRaisesRegex(ValueError, "BOTARCH_ADAPTER_READER"):
+                    local_state.prepare(self.path, "--team", path)

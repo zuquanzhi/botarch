@@ -70,7 +70,8 @@ jobs:
           bash scripts/demo.sh --workspace </dev/null
           bash scripts/demo.sh --workspace . </dev/null
           bash scripts/demo.sh --workspace --personal </dev/null
+          bash scripts/demo.sh --workspace --team examples/personal.toml </dev/null
       - name: Restore a private backup into a second empty PostgreSQL instance
         run: bash scripts/demo.sh --restore-check
-      - name: Reopen review and personal workspaces across approvals and browser downloads
+      - name: Reopen review, personal and custom teams across approvals and downloads
         run: python3 -B tests/keep_smoke.py

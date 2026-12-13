@@ -42,7 +42,7 @@ Linux、macOS、WSL で Bash、Go 1.22 以上、Python 3.11 以上、Docker を�
 
 `bash scripts/demo.sh --workspace --personal --keep` で[自分の目標を試せます](docs/personal.md#日本語の手順)。フィードバックの分類、タスクの整理、支出の集計、Python の構文確認を担当する 4 つのボットが執筆役を共有します。モデルもアカウントも不要です。
 
-[常設ワークスペース](docs/runner.md)で目標と認証情報を保存します。[ローカルのルールで動くチーム](examples/review.toml)から始め、信頼できる実行環境に順次切り替えられます。別のプロジェクトを調べるには起動コマンド末尾の `.` を対象のディレクトリに変更します。
+自分のボットを使う場合は、[チーム設定例](examples/mixed.toml)に調査用の Webhook と執筆用のチャット API を設定します。`bash scripts/demo.sh --workspace --team my-team.toml --keep` で[チームを起動](docs/runner.md#start-your-own-team)できます。初回は空のワークスペースです。目標を登録するとローカルの調整役が作業を割り当てます。
 
 | 目的 | ガイド |
 | --- | --- |

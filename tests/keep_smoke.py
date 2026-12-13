@@ -1,13 +1,16 @@
-"""Reopen retained review and personal workspaces across process restarts."""
+"""Reopen retained workspaces and supervised teams across process restarts."""
 import json
 import os
 import re
+import secrets
 import selectors
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -16,10 +19,10 @@ from scripts.local_state import volume_label
 
 
 @contextmanager
-def workspace(state, mode="."):
+def workspace(state, mode=".", *options, **keys):
     env = dict(os.environ, BOTARCH_WORKSPACE_DIR=str(state), BOTARCH_TEST_DATABASE_URL="invalid-fixture",
-               DATABASE_URL="invalid-fixture", BOTARCH_ADMIN_TOKEN="unrelated-owner")
-    proc = subprocess.Popen(["bash", "scripts/demo.sh", "--workspace", mode, "--keep"], env=env,
+               DATABASE_URL="invalid-fixture", BOTARCH_ADMIN_TOKEN="unrelated-owner", **keys)
+    proc = subprocess.Popen(["bash", "scripts/demo.sh", "--workspace", mode, *options, "--keep"], env=env,
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     output = b""
     try:
@@ -35,6 +38,7 @@ def workspace(state, mode="."):
         url = re.search(rb"Open (http://127\.0\.0\.1:[0-9]+)/", output).group(1).decode()
         token = (state / "admin").read_text().strip()
         assert token.encode() not in output and (state / "password").read_bytes().strip() not in output
+        assert all(key.encode() not in output for key in keys.values())
         assert url.split(":")[-1] == (state / "port").read_text().strip()
         assert proc.poll() is None
         yield Client(url, token), url
@@ -119,6 +123,88 @@ def personal_team():
         print("PASS retained personal goal, browser approvals and exact private file after restart")
 
 
+class Specialist(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        raw = self.rfile.read(int(self.headers["Content-Length"]))
+        self.server.calls.append((self.path, self.headers, raw))
+        if self.path == "/research":
+            reply = {"result": {"finding": "Missing setup guide"}}
+        else:
+            reply = {"choices": [{"message": {"content": "Here is a synthetic guide."}}]}
+        body = json.dumps(reply).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def custom_team(state, server):
+    config = state.parent / "custom team.toml"
+    template = Path("examples/mixed.toml").read_text(encoding="utf-8")
+    config.write_text(re.sub(r"127\.0\.0\.1:900[12]", f"127.0.0.1:{server.server_port}", template),
+                      encoding="utf-8")
+    keys = {k: secrets.token_urlsafe(20) for k in ("BOTARCH_ADAPTER_READER", "BOTARCH_ADAPTER_WRITER")}
+
+    def wait_for(client, condition):
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            goal = client.get(path)
+            if condition(goal):
+                return goal
+            time.sleep(.15)
+        raise AssertionError("custom team did not reach the expected stage")
+
+    with workspace(state, "--team", config, **keys) as (client, origin):
+        saved = identities(state)
+        bots = {b["name"]: b["id"] for b in client.get("bots")}
+        assert len(bots) == len(saved) == 3 and not client.get("goals") and not server.calls
+        private = [client.token, (state / "password").read_text().strip(),
+                   *(json.loads(data)["bot_token"] for data in saved.values())]
+        created = client.call("goals", dict(title="Write a guide", kind="work", coordinator_id=bots["planner"],
+                                          auto_capabilities=["research"], auto_limit=1), 201)
+        path = f"goals/{created['id']}"
+        pending = wait_for(client, lambda g: g["decisions"])
+        decision, = pending["decisions"]
+        assert decision["status"] == "pending" and pending["work_completed"] == 1
+        assert pending["items"][1]["bot_id"] == bots["reader"]
+        assert [p for p, _, _ in server.calls] == ["/research"]
+
+    old_key = keys["BOTARCH_ADAPTER_WRITER"]
+    keys["BOTARCH_ADAPTER_WRITER"] = secrets.token_urlsafe(20)
+    with workspace(state, "--team", config, **keys) as (client, url):
+        assert url == origin and identities(state) == saved and client.get(path) == pending
+        client.call(f"decisions/{decision['id']}", {"action": "approve"}, 204)
+        final = wait_for(client, lambda g: (g["items"][-1]["result"] or {}).get("action") == "report")
+        assert final["work_completed"] == 2 and final["status"] == "active"
+        assert final["items"][-2]["bot_id"] == bots["writer"]
+        assert "synthetic guide" in final["items"][-1]["result"]["message"]
+        assert [p for p, _, _ in server.calls] == ["/research", "/v1/chat/completions"]
+        for (_, headers, raw), key in zip(server.calls, keys.values(), strict=True):
+            assert headers["Authorization"] == "Bearer " + key
+            for secret in [*private, old_key, *keys.values(), "lease_token", "bot_token"]:
+                assert secret.encode() not in raw
+                if secret != key:
+                    assert secret not in str(headers)
+        chat = json.loads(server.calls[1][2])
+        assert chat["model"] == "local-writer"
+        job = json.loads(chat["messages"][1]["content"])
+        assert "Missing setup guide" in job["instruction"] and "context" not in job
+    print("PASS custom team, empty start, webhook evidence, retained approval, rotated chat key and no duplicate work")
+
+
 if __name__ == "__main__":
     project_review()
     personal_team()
+    with isolated_state() as state, HTTPServer(("127.0.0.1", 0), Specialist) as server:
+        server.calls = []
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            custom_team(state, server)
+        finally:
+            server.shutdown()
+            thread.join()

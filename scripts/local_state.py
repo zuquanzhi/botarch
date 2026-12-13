@@ -1,4 +1,4 @@
-"""Private state for the opt-in local workspace in demo.sh."""
+"""Check custom teams and prepare private state for the local workspace."""
 import hashlib
 import json
 import os
@@ -10,7 +10,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from botarch import check_private_file
+from botarch import check_private_file, safe
+from team import adapter_token, load_team
 
 
 LABEL = "io.botarch.workspace"
@@ -37,12 +38,27 @@ def volume_label(name):
     return lookup.stdout.strip() if lookup.returncode == 0 else None
 
 
-def prepare(directory, project):
+def prepare(directory, project, config=None, allow_remote=False):
     if os.name != "posix":
         raise ValueError("Run local workspaces on Linux, macOS or WSL")
-    key = hashlib.sha256(os.fsencode(Path(project).resolve())).hexdigest() if project else "demo"
-    if project == "--personal":
+    members = {}
+    if project == "--team":
+        if not config or not config.is_file():
+            raise ValueError("Provide a trusted team TOML file")
+        # Reject malformed teams, missing keys and unapproved destinations
+        # before creating any workspace files, registering bots or using Docker.
+        members = load_team(config, allow_remote)
+        inherited = {os.environ.get(k) for k in ("BOTARCH_ADMIN_TOKEN", "BOTARCH_BOT_TOKEN")}
+        for member in members.values():
+            if member.key_env:
+                adapter_token(member, inherited)
+        if directory is None:
+            return ""
+        key = "team:" + hashlib.sha256(os.fsencode(config.resolve())).hexdigest()
+    elif project == "--personal":
         key = "personal"
+    else:
+        key = hashlib.sha256(os.fsencode(Path(project).resolve())).hexdigest() if project else "demo"
     manifest = directory / "workspace.json"
     if directory.is_symlink():
         raise ValueError("Choose a private workspace directory")
@@ -65,9 +81,12 @@ def prepare(directory, project):
     name = data.get("volume")
     if not isinstance(name, str) or not re.fullmatch(r"botarch-local-[0-9a-f]{32}", name):
         raise ValueError("Invalid workspace volume ID")
-    if (not re.fullmatch("[A-Za-z0-9_-]{43}", read(directory / "admin"))
-            or not re.fullmatch("[a-f0-9]{48}", read(directory / "password"))):
+    admin, password = read(directory / "admin"), read(directory / "password")
+    if not re.fullmatch("[A-Za-z0-9_-]{43}", admin) or not re.fullmatch("[a-f0-9]{48}", password):
         raise ValueError("Invalid workspace credentials")
+    for member in members.values():
+        if member.key_env:
+            adapter_token(member, {admin, password})
     port = directory / "port"
     if port.exists():
         if not re.fullmatch("[1-9][0-9]{0,4}", read(port)) or int(read(port)) > 65535:
@@ -88,6 +107,7 @@ def prepare(directory, project):
 
 if __name__ == "__main__":
     try:
-        print(prepare(Path(sys.argv[1]), sys.argv[2]))
+        state, project, config, remote = sys.argv[1:]
+        print(prepare(Path(state) if state else None, project, Path(config) if config else None, remote == "true"))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        raise SystemExit(f"Cannot open retained workspace. {exc}") from None
+        raise SystemExit(f"Cannot open workspace. {safe(exc)}") from None

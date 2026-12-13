@@ -179,6 +179,15 @@ def authorized(member, token, wait):
     return True
 
 
+def adapter_token(member, workspace_tokens):
+    """Check only the named adapter key. Never put its value in diagnostics."""
+    token = os.environ.get(member.key_env, "")
+    if (not token or token in workspace_tokens or not token.isascii()
+            or not token.isprintable() or any(c.isspace() for c in token)):
+        raise ValueError(f"set the dedicated {member.key_env} for {member.name}")
+    return token
+
+
 def prepare(team, state, url, initialize, wait_for_ready=False):
     """Check all existing identities before creating any missing ones."""
     admin = os.environ.pop("BOTARCH_ADMIN_TOKEN", "")
@@ -207,11 +216,7 @@ def prepare(team, state, url, initialize, wait_for_ready=False):
             member.id = botarch.register(workspace, member)["id"]
         member.env = {"PATH": os.defpath, "LANG": "C.UTF-8"}
         if member.key_env and not initialize:
-            token = os.environ.get(member.key_env, "")
-            if (not token or token in workspace_tokens or not token.isascii()
-                    or not token.isprintable() or any(c.isspace() for c in token)):
-                raise ValueError(f"set the dedicated {member.key_env} for {member.name}")
-            member.env["BOTARCH_ADAPTER_TOKEN"] = token
+            member.env["BOTARCH_ADAPTER_TOKEN"] = adapter_token(member, workspace_tokens)
         print(f"#{member.id} {member.name} · {', '.join(member.capabilities)}", flush=True)
 
 
@@ -294,6 +299,7 @@ def main():
         prepare(team, botarch.identity_path(args.state), args.url, args.action == "init", args.wait_for_ready)
         if args.action == "run":
             signal.signal(signal.SIGTERM, signal.default_int_handler)
+            print("Team prepared.", flush=True)
             supervise(team, args.wait_for_ready)
     except KeyboardInterrupt:
         return 0

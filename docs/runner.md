@@ -31,6 +31,30 @@ Use `--state "$state/team"` for [manual follow-up snapshots](#review-a-local-pro
 
 Keep the state directory **and** its Docker volume. The private files contain secrets and the API port. The volume contains the database. [Back them up](operations.md) before upgrades. If a retained port is occupied, stop the conflicting process before reopening. A missing volume or a mismatched directory stops startup. The launcher does not automatically replace an initialized database or delete a retained volume. A foreground workspace must remain running to keep processing requests.
 
+## Start your own team
+
+The same launcher accepts a trusted team file. It starts a loopback API, a PostgreSQL database and one worker per configured bot. The first start creates **no goals or sample requests**. On later starts, authorized work can resume immediately. Use the following example with Docker and no outside services.
+
+```bash
+python3 team.py validate examples/personal.toml
+bash scripts/demo.sh --workspace --team examples/personal.toml --keep
+```
+
+For your own team, use a separate state directory. For example, copy [mixed.toml](../examples/mixed.toml) to `my-team.toml` and edit it before launching. Point `reader` to your trusted research webhook and `writer` to your chat service. Set the writer's model. Supply `BOTARCH_ADAPTER_READER` and `BOTARCH_ADAPTER_WRITER` in your private shell using dedicated credentials. Omit a `key_env` only if that service requires no bearer. You run those services yourself.
+
+```bash
+python3 team.py validate my-team.toml
+BOTARCH_WORKSPACE_DIR=.botarch/mixed bash scripts/demo.sh --workspace --team my-team.toml --keep
+```
+
+Choose **New goal** and use “Write a guide” as the title. The local planner proposes research first. The webhook receives a [specialist job](#choose-an-adapter) and returns a JSON object such as `{"result":{"finding":"Missing setup guide"}}`. Once you approve writing, the chat worker receives the finding in its instruction. The planner returns a report and leaves the goal active. The [restart test](../tests/keep_smoke.py) uses two simulated services, stops at the writing decision, rotates its adapter key and verifies the handoff after reopening.
+
+- **Local by default.** For trusted remote HTTPS endpoints add `--allow-remote` to validation and after the team filename before `--keep` at every launch. This forwards the relevant job content to your chosen services. Check their permissions and costs first. BotArch's own API stays on loopback.
+- **Retaining progress.** The default directory for `--team` is `.botarch/custom`. Repeat the command with the same state directory and resolved configuration path. Paths are relative to the checkout root. Bot credentials are in `team/` inside that directory. A new roster requires registration. Review every edit to the file before reopening, as changing an endpoint can send pending work to a different service.
+- **Temporary runs.** Omit `--keep` for a fresh disposable database. Shutting it down cannot undo actions by connected services. Use a local fixture or a read-only service for testing.
+
+The next sections cover manual setup if you already manage PostgreSQL.
+
 ## 1. Start the API
 
 Set `DATABASE_URL` in a private shell to the URL of a database your role owns. Keep shell tracing off. Use a separate database for unauthenticated development. A client with access to a dev server can act as any bot.
