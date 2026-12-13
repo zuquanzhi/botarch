@@ -6,22 +6,28 @@ set +x
 cd "$(dirname "$0")/.."
 command -v go >/dev/null
 command -v python3 >/dev/null
-if (( $# > 2 )) || [[ $# -ge 1 && $1 != --workspace ]]; then
-    echo "Usage: bash scripts/demo.sh [--workspace [PROJECT_DIRECTORY]]" >&2
+if (( $# > 2 )) || [[ $# -ge 1 && $1 != --workspace && $1 != --restore-check ]] ||
+        [[ ${1:-} == --restore-check && $# -ne 1 ]]; then
+    echo "Usage: bash scripts/demo.sh [--workspace [PROJECT_DIRECTORY] | --restore-check]" >&2
     exit 2
 fi
 if [[ $# -eq 2 && ! -d $2 ]]; then echo "Expected a local project directory." >&2; exit 2; fi
 
 pg_id='' server_id='' team_id='' tmp=''
+stop_api() {
+    if [[ -n "$server_id" ]]; then
+        kill "$server_id" 2>/dev/null || true
+        wait "$server_id" 2>/dev/null || true
+        server_id=''
+    fi
+}
+
 cleanup() {
     if [[ -n "$team_id" ]]; then
         kill "$team_id" 2>/dev/null || true
         wait "$team_id" 2>/dev/null || true
     fi
-    if [[ -n "$server_id" ]]; then
-        kill "$server_id" 2>/dev/null || true
-        wait "$server_id" 2>/dev/null || true
-    fi
+    stop_api
     if [[ -n "$pg_id" ]]; then docker rm -fv "$pg_id" >/dev/null 2>&1 || true; fi
     if [[ -n "$tmp" ]]; then rm -rf -- "$tmp"; fi
 }
@@ -29,8 +35,8 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-if [[ ${1:-} == --workspace || -z "${BOTARCH_TEST_DATABASE_URL:-}" ]]; then
-    # The interactive binary gets an entire fresh DB, never the caller's DB.
+start_postgres() {
+    local password addr i
     password=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
     pg_id=$(POSTGRES_PASSWORD="$password" docker run -d --rm -e POSTGRES_PASSWORD \
         -p 127.0.0.1::5432 postgres:16)
@@ -41,9 +47,14 @@ if [[ ${1:-} == --workspace || -z "${BOTARCH_TEST_DATABASE_URL:-}" ]]; then
     docker exec "$pg_id" pg_isready -q -h 127.0.0.1 -U postgres
     addr=$(docker port "$pg_id" 5432/tcp)
     export BOTARCH_TEST_DATABASE_URL="postgres://postgres:$password@$addr/postgres?sslmode=disable"
+}
+
+if [[ $# -gt 0 || -z "${BOTARCH_TEST_DATABASE_URL:-}" ]]; then
+    # Interactive and restore checks only use disposable databases.
+    start_postgres
 fi
 
-if [[ ${1:-} != --workspace ]]; then
+if [[ $# -eq 0 ]]; then
     go test -count=1 -v -run '^Test(Authenticated|Coordinated)Demo$' .
     exit
 fi
@@ -51,19 +62,39 @@ fi
 umask 077
 tmp=$(mktemp -d)
 go build -o "$tmp/botarch" .
-admin=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
-BOTARCH_ADDR=127.0.0.1:0 BOTARCH_MODE=auth BOTARCH_ADMIN_TOKEN="$admin" \
-    DATABASE_URL="$BOTARCH_TEST_DATABASE_URL" "$tmp/botarch" 2>"$tmp/server.log" &
-server_id=$!
-unset DATABASE_URL BOTARCH_TEST_DATABASE_URL BOTARCH_ADMIN_TOKEN
-for ((i=0;i<150;i++)); do
-    url=$(sed -n 's|^.*BotArch listening on \(http://127\.0\.0\.1:[0-9]*\)$|\1|p' "$tmp/server.log")
-    if [[ -n "$url" ]]; then break; fi
-    if ! kill -0 "$server_id" 2>/dev/null; then break; fi
-    sleep 0.1
-done
-if [[ -z "$url" ]]; then echo "Temporary API did not start." >&2; exit 1; fi
-export BOTARCH_URL="$url"
+start_api() {
+    local i
+    admin=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
+    : >"$tmp/server.log"
+    BOTARCH_ADDR=127.0.0.1:0 BOTARCH_MODE=auth BOTARCH_ADMIN_TOKEN="$admin" \
+        DATABASE_URL="$BOTARCH_TEST_DATABASE_URL" "$tmp/botarch" 2>"$tmp/server.log" &
+    server_id=$!
+    unset DATABASE_URL BOTARCH_TEST_DATABASE_URL BOTARCH_ADMIN_TOKEN
+    for ((i=0;i<150;i++)); do
+        url=$(sed -n 's|^.*BotArch listening on \(http://127\.0\.0\.1:[0-9]*\)$|\1|p' "$tmp/server.log")
+        if [[ -n "$url" ]]; then break; fi
+        if ! kill -0 "$server_id" 2>/dev/null; then break; fi
+        sleep 0.1
+    done
+    if [[ -z "$url" ]]; then echo "Temporary API did not start." >&2; exit 1; fi
+    export BOTARCH_URL="$url"
+}
+
+start_api
+if [[ $1 == --restore-check ]]; then
+    BOTARCH_ADMIN_TOKEN="$admin" python3 -B tests/restore_smoke.py "$url" seed "$tmp/expected.json"
+    stop_api
+    docker exec "$pg_id" pg_dump -U postgres -Fc postgres >"$tmp/backup.dump"
+    # Retire the entire source before creating a separate empty instance.
+    docker rm -fv "$pg_id" >/dev/null
+    pg_id=''
+    start_postgres
+    docker exec -i "$pg_id" pg_restore -U postgres -d postgres --single-transaction \
+        --exit-on-error <"$tmp/backup.dump"
+    start_api
+    BOTARCH_ADMIN_TOKEN="$admin" python3 -B tests/restore_smoke.py "$url" verify "$tmp/expected.json"
+    exit
+fi
 team=(python3 -B team.py)
 config=(examples/team.toml --state "$tmp/team")
 if [[ $# -eq 2 ]]; then config=(examples/review.toml --state "$tmp/team"); fi
