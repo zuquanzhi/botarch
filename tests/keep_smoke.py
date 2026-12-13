@@ -39,6 +39,10 @@ def workspace(state, mode=".", *options, **keys):
         token = (state / "admin").read_text().strip()
         assert token.encode() not in output and (state / "password").read_bytes().strip() not in output
         assert all(key.encode() not in output for key in keys.values())
+        if mode == "--team":
+            assert b"No sample tasks were submitted." in output
+        elif mode == "." and b"Reopened" not in output:
+            assert b"Two specialist results are ready." in output
         assert url.split(":")[-1] == (state / "port").read_text().strip()
         assert proc.poll() is None
         yield Client(url, token), url

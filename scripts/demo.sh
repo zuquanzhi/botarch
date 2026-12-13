@@ -196,10 +196,12 @@ else:
     print("Some team members have not polled. Check Team and Controls.")
 print("Choose New goal to work with feedback, tasks, expense totals or Python snippets.")
 PY
-elif [[ $existing == 0 && $# == 2 ]]; then
-    BOTARCH_ADMIN_TOKEN="$admin" python3 -B examples/review.py "$2" --submit --state "$state/team"
 elif [[ $existing -eq 0 ]]; then
-BOTARCH_ADMIN_TOKEN="$admin" python3 -B - <<'PY'
+    # Both seeded presets open at the writing decision, after two results.
+    if (( $# == 2 )); then
+        BOTARCH_ADMIN_TOKEN="$admin" python3 -B examples/review.py --submit --state "$state/team" -- "$2"
+    fi
+    BOTARCH_ADMIN_TOKEN="$admin" python3 -B - <<'PY'
 import os
 import time
 
