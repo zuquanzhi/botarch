@@ -1,8 +1,11 @@
 """Team settings must be explicit and local by default."""
+import io
+import json
 import os
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -44,6 +47,54 @@ endpoint = "http://127.0.0.1:9090/work"
         parsed = self.load(config + 'key_env = "BOTARCH_ADAPTER_RESEARCH"', True)["reader"]
         self.assertIn("--allow-remote", parsed.options)
         self.assertEqual(parsed.key_env, "BOTARCH_ADAPTER_RESEARCH")
+
+    def test_offline_validation_never_uses_keys_services_or_executors(self):
+        config = """[adapters.remote]
+mode = "webhook"
+endpoint = "https://example.invalid/synthetic-path"
+key_env = "BOTARCH_ADAPTER_READER"
+[[bots]]
+name = "reader"
+adapter = "remote"
+capabilities = ["research"]
+cost_units = 4
+[[bots]]
+name = "reviewer"
+adapter = "remote"
+capabilities = ["review"]
+"""
+        with self.assertRaises(ValueError):
+            self.load(config)
+        members = self.load(config, True)
+        self.assertEqual(members["reader"].options, members["reviewer"].options)
+        args = ["team.py", "validate", str(self.path), "--allow-remote", "--json"]
+        with patch.object(sys, "argv", args), patch.object(team, "prepare") as prepare, \
+                patch.object(team, "supervise") as supervise, patch.dict(os.environ,
+                BOTARCH_ADAPTER_READER="fixture-key"), redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(team.main(), 0)
+        prepare.assert_not_called()
+        supervise.assert_not_called()
+        self.assertNotIn("fixture-key", out.getvalue())
+        self.assertNotIn("synthetic-path", out.getvalue())
+        reader, reviewer = json.loads(out.getvalue())
+        self.assertTrue(reader["remote"] and reader["requires_key"])
+        self.assertEqual(reader["cost_units"], 4)
+        self.assertIsNone(reviewer["cost_units"])
+        for bad in [config.replace("adapter = \"remote\"", "adapter = \"other\""),
+                    config.replace("cost_units = 4", "mode = \"json\""),
+                    config.replace("[adapters.remote]", "[adapters.remote]\ncost_units = 4"),
+                    config.replace("cost_units = 4", "cost_units = true"),
+                    config.replace("cost_units = 4", "cost_units = -1"),
+                    config.replace("cost_units = 4", "cost_units = 2147483648")]:
+            with self.assertRaises(ValueError):
+                self.load(bad, True)
+
+    def test_catalog_requires_no_team_or_identity(self):
+        with patch.object(sys, "argv", ["team.py", "catalog", "--json"]), \
+                patch.object(team, "load_team") as load, redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(team.main(), 0)
+        load.assert_not_called()
+        self.assertEqual(json.loads(out.getvalue()), team.MODES)
 
     def test_never_forward_peer_credentials_as_adapter_tokens(self):
         members = self.load(self.config + 'key_env = "BOTARCH_ADAPTER_READER"\n' +

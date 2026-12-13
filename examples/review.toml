@@ -1,4 +1,9 @@
 # A local rules coordinator and three narrowly scoped, offline specialists.
+[adapters.review]
+mode = "json"
+executable = "review_bot.py"
+backoff = 0.5
+
 [[bots]]
 name = "project-lead"
 capabilities = ["coordinate"]
@@ -8,20 +13,14 @@ backoff = 0.5
 [[bots]]
 name = "docs-reader"
 capabilities = ["docs.audit"]
-mode = "json"
-executable = "review_bot.py"
-backoff = 0.5
+adapter = "review"
 
 [[bots]]
 name = "community-reader"
 capabilities = ["community.audit"]
-mode = "json"
-executable = "review_bot.py"
-backoff = 0.5
+adapter = "review"
 
 [[bots]]
 name = "test-writer"
 capabilities = ["feedback.draft"]
-mode = "json"
-executable = "review_bot.py"
-backoff = 0.5
+adapter = "review"

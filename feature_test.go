@@ -16,6 +16,7 @@ func featureTest(t *testing.T, script string) {
 }
 
 func TestWorkspacePolicy(t *testing.T)  { featureTest(t, "policy") }
+func TestOperatorCLI(t *testing.T)      { featureTest(t, "operator") }
 func TestAdapterProtocols(t *testing.T) { featureTest(t, "protocol") }
 func TestProjectReview(t *testing.T)    { featureTest(t, "review") }
 func TestGoalWakeups(t *testing.T)      { featureTest(t, "agenda") }

@@ -1,5 +1,6 @@
 """Register or run a local team of BotArch workers from a trusted TOML file."""
 import argparse
+import json
 import os
 import re
 import signal
@@ -17,33 +18,71 @@ from runner import HTTP_MODES, identity, valid_image
 
 
 RUNNER = Path(__file__).resolve().with_name("runner.py")
-PROCESS_MODES = ("stdin", "json", "hermes", "mcp", "container")
+MODES = {
+    "planner": "Local rules for a coordinator. No model or executable needed.",
+    "stdin": "Trusted local executable. Plain instruction in, text out.",
+    "json": "Trusted local executable. Structured job in, JSON object out.",
+    "container": "Local Docker image. JSON over stdin and stdout, no network.",
+    "mcp": "One named tool on a configured local MCP stdio server.",
+    "chat": "Chat Completions endpoint with an explicit model name.",
+    "webhook": "Fixed HTTP endpoint receiving a structured job.",
+    "a2a": "A2A JSON-RPC endpoint with task polling.",
+    "hermes": "One-shot Hermes CLI. Only the simulated CLI is verified.",
+}
+
+
+def expand_adapters(config):
+    """A named adapter is trusted configuration, never a module import."""
+    if (set(config) - {"adapters", "bots"} or not isinstance(config.get("bots"), list)
+            or not config["bots"]):
+        raise ValueError("expected one or more [[bots]] entries")
+    adapters = config.get("adapters", {})
+    if not isinstance(adapters, dict) or any(
+            not re.fullmatch(r"[\w-]{1,64}", name) or not isinstance(value, dict)
+            or set(value) & {"name", "capabilities", "adapter", "cost_units"}
+            for name, value in adapters.items()):
+        raise ValueError("use [adapters.NAME] for connection settings only")
+    used = set()
+    for bot in config["bots"]:
+        if not isinstance(bot, dict):
+            raise ValueError("expected [[bots]] tables")
+        if "adapter" in bot:
+            name = bot["adapter"]
+            if not isinstance(name, str) or name not in adapters:
+                raise ValueError("unknown named adapter")
+            if set(bot) - {"adapter", "name", "capabilities", "cost_units"}:
+                raise ValueError("configure connection settings on the named adapter only")
+            used.add(name)
+            bot = {**adapters[name], **bot}
+        yield bot
+    if set(adapters) != used:
+        raise ValueError("unused named adapter. Check the bot entries")
 
 
 def load_team(path, allow_remote=False):
     with path.open("rb") as source:
         config = tomllib.load(source)
-    if set(config) != {"bots"} or not isinstance(config["bots"], list) or not config["bots"]:
-        raise ValueError("expected one or more [[bots]] entries")
     team = {}
     names = set()
-    for bot in config["bots"]:
-        if not isinstance(bot, dict):
-            raise ValueError("expected [[bots]] tables")
+    for bot in expand_adapters(config):
         name, mode = bot.get("name"), bot.get("mode")
         if not isinstance(name, str) or not re.fullmatch(r"[\w-]{1,64}", name) or name.casefold() in names:
             raise ValueError("use unique bot names consisting of letters, digits, dashes or underscores")
         names.add(name.casefold())
         caps = bot.get("capabilities")
         if not isinstance(caps, list) or not caps or not all(
-                isinstance(c, str) and c.strip() == c and 0 < len(c.encode()) <= 128 for c in caps):
+                isinstance(c, str) and c.isprintable() and c.strip() == c and 0 < len(c.encode()) <= 128 for c in caps):
             raise ValueError(f"{name} needs a list of non-empty capabilities")
         if len(set(caps)) != len(caps):
             raise ValueError(f"{name} has a duplicate capability")
-        if mode not in HTTP_MODES + PROCESS_MODES + ("planner",):
+        if not isinstance(mode, str) or mode not in MODES:
             raise ValueError(f"{name} has an invalid mode")
-        allowed = {"name", "capabilities", "mode", "timeout", "backoff"}
+        cost = bot.get("cost_units")
+        if cost is not None and (type(cost) is not int or not 0 <= cost <= 2147483647):
+            raise ValueError(f"{name} needs nonnegative integer cost_units")
+        allowed = {"name", "capabilities", "mode", "timeout", "backoff", "adapter", "cost_units"}
         options = ["--mode", mode]
+        remote = False
         if mode in ("json", "webhook", "mcp", "container", "a2a"):
             allowed.add("report_blockers")
             if type(bot.get("report_blockers", False)) is not bool:
@@ -62,7 +101,10 @@ def load_team(path, allow_remote=False):
                 raise ValueError(f"{name} requires a fixed HTTP endpoint")
             check_endpoint(endpoint, allow_remote)
             options += ["--endpoint", endpoint]
-            if allow_remote:
+            try:
+                check_endpoint(endpoint, False)
+            except ValueError:
+                remote = True
                 options += ["--allow-remote"]
             if mode == "chat":
                 allowed.add("model")
@@ -78,7 +120,7 @@ def load_team(path, allow_remote=False):
                 raise ValueError(f"{name} needs a local Docker image")
             options += ["--image", bot["image"]]
         elif mode == "planner":
-            if caps!=["coordinate"]:
+            if caps != ["coordinate"]:
                 raise ValueError("planner requires only the coordinate capability")
         else:
             allowed.add("executable")
@@ -95,8 +137,25 @@ def load_team(path, allow_remote=False):
             options += ["--executable", str(exe)]
         if set(bot) - allowed:
             raise ValueError(f"{name} has unexpected settings. Keep secrets out of TOML.")
-        team[name] = SimpleNamespace(name=name, capabilities=caps, options=options, key_env=bot.get("key_env"))
+        team[name] = SimpleNamespace(name=name, capabilities=caps, options=options, key_env=bot.get("key_env"),
+                                     cost_units=cost, mode=mode, adapter=bot.get("adapter"), remote=remote)
     return team
+
+
+def describe(team, as_json=False):
+    rows = [dict(name=m.name, mode=m.mode, adapter=m.adapter, capabilities=m.capabilities,
+                 remote=m.remote, requires_key=bool(m.key_env), cost_units=m.cost_units) for m in team.values()]
+    if as_json:
+        print(json.dumps(rows, ensure_ascii=False))
+        return
+    for row in rows:
+        flags = ["remote HTTPS" if row["remote"] else "local"]
+        if row["requires_key"]:
+            flags.append("adapter key required")
+        if row["cost_units"] is not None:
+            flags.append(f"{row['cost_units']} units per attempt")
+        print(f"{row['name']} [{row['mode']}] {', '.join(row['capabilities'])} · {', '.join(flags)}")
+    print("Configuration checked offline. No credentials, services or executors were used.")
 
 
 def prepare(team, state, url, initialize):
@@ -119,7 +178,8 @@ def prepare(team, state, url, initialize):
             raise ValueError(f"{member.name} belongs to a different API origin")
         me = botarch.Client(origin, token).get("me")
         if (bot_id != me["id"] or me["name"] != member.name or
-                sorted(me["capabilities"]) != sorted(member.capabilities)):
+                sorted(me["capabilities"]) != sorted(member.capabilities) or
+                (member.cost_units is not None and member.cost_units != me.get("cost_units", 0))):
             raise ValueError(f"{member.name} no longer matches its registration. Use a new name or restore its config.")
         member.id = bot_id
     for member in team.values():
@@ -169,16 +229,29 @@ def supervise(team):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("init", "run"))
-    parser.add_argument("config", type=Path)
+    parser.add_argument("action", choices=("catalog", "validate", "init", "run"))
+    parser.add_argument("config", type=Path, nargs="?")
+    parser.add_argument("--json", action="store_true", help="Machine-readable catalog or validation output")
     parser.add_argument("--state", type=Path, default=Path(".botarch"))
     parser.add_argument("--url", default=os.environ.get("BOTARCH_URL", botarch.DEFAULT_URL))
     parser.add_argument("--allow-remote", action="store_true", help="Permit configured HTTPS destinations")
     args = parser.parse_args()
-    if os.name != "posix":
+    if args.action == "catalog":
+        if args.config:
+            parser.error("catalog does not read a team file")
+        print(json.dumps(MODES) if args.json else "\n".join(f"{k:12} {v}" for k, v in MODES.items()))
+        return 0
+    if not args.config:
+        parser.error("provide a team TOML file")
+    if args.json and args.action != "validate":
+        parser.error("--json applies to catalog and validate")
+    if args.action != "validate" and os.name != "posix":
         parser.error("team workers require POSIX Python")
     try:
         team = load_team(args.config, args.allow_remote)
+        if args.action == "validate":
+            describe(team, args.json)
+            return 0
         prepare(team, botarch.identity_path(args.state), args.url, args.action == "init")
         if args.action == "run":
             signal.signal(signal.SIGTERM, signal.default_int_handler)

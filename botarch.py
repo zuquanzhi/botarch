@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 
 DEFAULT_URL = "http://127.0.0.1:8080"
+LIST_COMMANDS = ("goals", "bots", "inbox", "overview", "policy", "skills", "audit")
 
 
 def identity_path(path):
@@ -100,7 +101,15 @@ def describe_item(item):
 
 
 def show(data, command):
-    if command == "goals":
+    if command == "overview":
+        for g in data:
+            print(safe(f"#{g['id']} [{g['status']}] {g['title']} · done {g['work_completed']} · "
+                       f"open {g['unfinished']} · decisions {g['pending']} · units {g['spent_units']}/{g['budget_units']}"))
+            if g["report"]:
+                print(safe(f"  Latest report · {g['report']}"))
+            if g["next_review"]:
+                print(safe(f"  Next review · {g['next_review']}"))
+    elif command == "goals":
         for g in data:
             print(safe(f"#{g['id']} [{g['status']}] priority={g['priority']} {g['title']}  "
                        f"done={g['work_completed']} open={g['unfinished']} blocked={g.get('blocked', 0)} decisions={g['pending']}"))
@@ -168,7 +177,7 @@ def chat(client, goal_id):
             if pending["kind"] == "approval":
                 proposal = next(i["result"] for i in goal["items"] if i["id"] == pending["item_id"])
                 print(json.dumps(proposal, ensure_ascii=False, indent=2))
-                print("Approval permits one attempt by any matching bot at claim time.")
+                print("Approval permits one attempt per proposed step by an eligible bot at claim time.")
                 reply = input("Type approve, reject <reason>, or Enter to leave pending > ").strip()
                 if not reply:
                     return
@@ -212,7 +221,10 @@ def register(client, args):
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as output:
             check_private_file(output.fileno())
-            bot = client.call("bots", dict(name=args.name, capabilities=args.capabilities, status="ready"), 201)
+            body = dict(name=args.name, capabilities=args.capabilities, status="ready")
+            if getattr(args, "cost_units", None) is not None:
+                body["cost_units"] = args.cost_units
+            bot = client.call("bots", body, 201)
             if not bot.get("bot_token"):
                 raise APIError("registration requires an auth-mode service")
             json.dump(dict(url=args.url, id=bot["id"], bot_token=bot["bot_token"]), output)
@@ -238,12 +250,24 @@ def run(client, args):
     cmd = args.command
     if cmd == "register":
         return register(client, args)
-    if cmd in ("goals", "bots", "inbox"):
+    if cmd in LIST_COMMANDS:
         return client.get(cmd)
+    if cmd in ("controls", "bot-settings"):
+        keys = (("stopped", "daily_limit_units", "review_capabilities") if cmd == "controls" else
+                ("status", "cost_units", "revoke"))
+        change = {key: getattr(args, key) for key in keys if getattr(args, key) is not None}
+        if not change or ("revoke" in change and len(change) != 1):
+            raise ValueError("specify a change. Use --revoke on its own")
+        path = "policy" if cmd == "controls" else f"bots/{args.id}"
+        client.call(path, change, 204, "PATCH")
+        return client.get("policy") if cmd == "controls" else {"id": args.id, "action": cmd}
     if cmd == "goal":
         if args.chat and args.json:
             raise ValueError("--chat is interactive and cannot be combined with --json")
         spec = dict(kind=args.kind, title=args.title, priority=args.priority, constraints=args.constraints)
+        for key in ("success_criteria", "budget_units", "worker_ids", "target_at", "adaptive"):
+            if getattr(args, key) is not None:
+                spec[key] = getattr(args, key)
         if args.lead is not None or args.chat:
             lead = coordinator_id(client, args.lead if args.lead is not None else "auto")
             spec.update(coordinator_id=lead, auto_capabilities=args.auto, auto_limit=args.limit)
@@ -260,16 +284,32 @@ def run(client, args):
         return created
     if cmd == "show":
         return client.get(f"goals/{args.id}")
+    if cmd == "agenda":
+        return client.get(f"goals/{args.id}/agenda")
+    if cmd == "event":
+        return client.call(f"goals/{args.id}/events", dict(event_key=args.key, message=args.text), 201)
     if cmd == "chat":
         return chat(client, args.id)
     if cmd == "item":
         return client.call(f"goals/{args.id}/items", dict(capability=args.capability, instruction=args.text), 201)
-    if cmd in ("pause", "resume", "close", "priority"):
-        if cmd == "priority":
-            change = {"priority": args.value}
+    if cmd in ("pause", "resume", "close", "priority", "budget"):
+        if cmd in ("priority", "budget"):
+            change = {"priority" if cmd == "priority" else "budget_units": args.value}
         else:
             change = {"status": {"pause": "paused", "resume": "active", "close": "closed"}[cmd]}
         client.call(f"goals/{args.id}", change, 204, "PATCH")
+    elif cmd == "schedule":
+        body = dict(next_at=args.next_at, every_seconds=args.every, remaining=args.times, instruction=args.text)
+        client.call(f"goals/{args.id}/schedule", body, 204, "PUT")
+    elif cmd == "unschedule":
+        client.call(f"goals/{args.id}/schedule", None, 204, "DELETE")
+    elif cmd == "review":
+        body = dict(rating=args.rating, comment=args.text)
+        if args.report is not None:
+            body["report_id"] = args.report
+        client.call(f"items/{args.id}/reviews", body, 204)
+    elif cmd == "authorize":
+        client.call(f"items/{args.id}/authorize", {"action": "approve"}, 204)
     elif cmd == "message":
         client.call(f"goals/{args.id}/messages", dict(report_id=args.report, message=args.text), 204)
     elif cmd in ("retry", "skip"):
@@ -288,35 +328,71 @@ def parser():
     bot.add_argument("name")
     bot.add_argument("capabilities", nargs="+")
     bot.add_argument("--out", type=Path, required=True)
+    bot.add_argument("--cost-units", type=int, help="Fixed estimate charged per acquired lease")
     goal = sub.add_parser("goal", help="Create a manual or coordinator-led goal")
     goal.add_argument("title")
     goal.add_argument("--kind", choices=["work", "life"], default="work")
     goal.add_argument("--priority", type=int, default=0)
     goal.add_argument("--constraints", default="")
+    goal.add_argument("--criteria", dest="success_criteria", help="Evidence needed for the goal")
+    goal.add_argument("--workers", dest="worker_ids", type=int, nargs="+", help="Trusted specialist IDs")
+    goal.add_argument("--budget-units", type=int, help="Lifetime cap on configured attempt costs")
+    goal.add_argument("--target-at", help="Target time with timezone in RFC 3339 format")
+    goal.add_argument("--adaptive", action="store_true", default=None, help="Opt into measured routing and aging")
     goal.add_argument("--lead", help="ID of the coordinator bot, or auto if exactly one is ready")
     goal.add_argument("--backup", type=int, help="Trust this second coordinator with the same goal context on expiry or a two-minute wait")
     goal.add_argument("--chat", action="store_true", help="Follow the new goal interactively (implies --lead auto)")
     goal.add_argument("--auto", nargs="+", default=[], help="Preauthorized routine capabilities")
     goal.add_argument("--limit", type=int, default=0, help="Maximum automatically delegated steps")
-    for name in ("goals", "bots", "inbox"):
+    for name in LIST_COMMANDS:
         sub.add_parser(name, help="List " + name)
+    controls = sub.add_parser("controls", help="Change workspace policy. Stop invalidates all live leases.")
+    state = controls.add_mutually_exclusive_group()
+    state.add_argument("--stop", dest="stopped", action="store_true", default=None)
+    state.add_argument("--resume", dest="stopped", action="store_false", default=None)
+    controls.add_argument("--daily-limit-units", type=int)
+    review = controls.add_mutually_exclusive_group()
+    review.add_argument("--review", dest="review_capabilities", nargs="+",
+                        help="Replace the set of capabilities requiring approval")
+    review.add_argument("--clear-review", dest="review_capabilities", action="store_const", const=[],
+                        help="Clear the workspace list of capabilities requiring approval")
+    settings = sub.add_parser("bot-settings", help="Change one registration")
+    settings.add_argument("id", type=int, metavar="BOT_ID")
+    settings.add_argument("--status", choices=("ready", "offline"))
+    settings.add_argument("--cost-units", type=int)
+    settings.add_argument("--revoke", action="store_true", default=None, help="Permanently revoke this credential")
     for name in ("show", "chat", "pause", "resume", "close", "priority", "item", "message",
-                 "approve", "answer", "reject", "retry", "skip"):
+                 "approve", "answer", "reject", "retry", "skip", "budget", "agenda", "schedule",
+                 "unschedule", "event", "review", "authorize"):
         command = sub.add_parser(name, help=(
             "Permanently close a goal and cancel outstanding work" if name == "close" else
+            "Approve one attempt for a policy-held item" if name == "authorize" else
+            "Replace the review schedule for a coordinated goal" if name == "schedule" else
+            "Submit a deduplicated request for the next available round" if name == "event" else
+            "Rate a specialist result and optionally request revision" if name == "review" else
             "Follow a goal, answer questions and review proposals" if name == "chat" else name.capitalize()))
         target = ("decision" if name in ("approve", "answer", "reject") else
-                  "item" if name in ("retry", "skip") else "goal")
+                  "item" if name in ("retry", "skip", "review", "authorize") else "goal")
         command.add_argument("id", type=int, metavar=target.upper() + "_ID")
-        if name == "priority":
+        if name in ("priority", "budget"):
             command.add_argument("value", type=int)
+        elif name == "schedule":
+            command.add_argument("next_at", metavar="RFC3339")
+            command.add_argument("--every", type=int, default=0, help="Interval in seconds, minimum 60")
+            command.add_argument("--times", type=int, default=1, help="Run count from 1 to 100")
+        elif name == "event":
+            command.add_argument("key", metavar="EVENT_KEY")
+        elif name == "review":
+            command.add_argument("rating", type=int, choices=range(1, 6))
+            command.add_argument("--report", type=int, metavar="REPORT_ITEM_ID",
+                                 help="Request a new round using the latest report")
         elif name == "item":
             command.add_argument("capability")
         elif name == "message":
             command.add_argument("report", type=int, metavar="REPORT_ITEM_ID")
         elif name in ("retry", "skip"):
             command.add_argument("attempt", type=int, metavar="ATTEMPT_ID")
-        if name in ("answer", "reject", "retry", "skip", "item", "message"):
+        if name in ("answer", "reject", "retry", "skip", "item", "message", "schedule", "event", "review"):
             command.add_argument("text")
     return p
 
