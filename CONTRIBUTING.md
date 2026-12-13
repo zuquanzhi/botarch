@@ -4,9 +4,9 @@ You can help by trying the first-run flow, improving a translation or sending a 
 
 ## Try the project
 
-Run `python3 examples/review.py .` to inspect local onboarding indicators. It reads a bounded portion of the README and checks file names. This standalone command has no external dependencies, network requests or writes.
+Run `python3 examples/review.py .` to inspect local onboarding indicators. It reads a bounded portion of the README and checks file names. This command uses the Python standard library and works offline. Add `--out first-run.md` to save the checklist in a new file.
 
-With Go 1.22+, POSIX Python 3.11+ and Docker, run `bash scripts/demo.sh --workspace .`. Inspect both specialist findings. Review the proposed tester brief, approve it once or decline it, and check the resulting report. Enter stops the example. See the [runner guide](docs/runner.md) for an enduring workspace.
+With Go 1.22+, POSIX Python 3.11+ and Docker, run `bash scripts/demo.sh --workspace .`. Inspect the two findings, approve the proposed draft once or decline it, and check the resulting report. After approval a separate bot reads the saved Markdown file and checks its contents. Download it from **Messages & memory** before pressing Enter. See the [runner guide](docs/runner.md) to keep the workspace.
 
 ## Report an obstacle
 

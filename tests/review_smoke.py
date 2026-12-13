@@ -32,14 +32,14 @@ def wait(gid, check):
     raise AssertionError("Review team timed out")
 
 
-def verify_tour(approved, declined):
+def verify_tour(approved, declined, text):
     """Keep only reproducible, non-identifying fields for the offline replay."""
-    branch = approved["items"][-6:]
+    branch = approved["items"][-8:]
     trace = dict(title=approved["title"],status=approved["status"],
         plan=branch[0]["result"]["plan"],
         checks=[dict(role=i["capability"], result=i["result"]) for i in branch[1:3]],
-        proposal=branch[3]["result"],draft=branch[4]["result"]["draft"],
-        report=branch[5]["result"]["message"],declined=declined["items"][-1]["result"]["message"])
+        proposal=branch[3]["result"],draft=text,verification=branch[6]["result"]["checks"],
+        report=branch[7]["result"]["message"],declined=declined["items"][-1]["result"]["message"])
     assert "lease_token" not in json.dumps(trace) and "bot_token" not in json.dumps(trace)
     if os.environ.get("BOTARCH_CAPTURE_TOUR") == "1":
         print("TOUR_JSON " + json.dumps(trace, ensure_ascii=True))
@@ -73,25 +73,51 @@ with tempfile.TemporaryDirectory() as folder:
         report=wait(gid,lambda g:g["items"][-1]["state"]=="completed" and g["items"][-1]["kind"]=="coordination"
                     and g["items"][-1]["result"]["action"]=="report")
         assert "publish a license" in report["items"][-1]["result"]["message"]
+        assert report["work_completed"] == 4 and report["auto_used"] == 3
+        writer, _, checker, _ = report["items"][-4:]
+        assert writer["bot_id"] != checker["bot_id"] and checker["result"]["accepted"]
+        assert all(checker["result"]["checks"].values()) and "draft" not in writer["result"]
+        document, = api(f"goals/{gid}/knowledge")
+        assert document["visible_to"] == [checker["bot_id"]] and document["source_item_id"] == writer["id"]
+        assert "publish a license" in document["content"] and confidential not in document["content"]
+        assert folder not in json.dumps(document) and "Private" not in json.dumps(document)
         run("examples/review.py",".","--state",state,"--follow",str(gid))
         fresh=wait(gid,lambda g:len(g["decisions"])==2)
-        assert fresh["items"][-1]["result"]["action"]=="parallel" and fresh["auto_used"]==2
+        assert fresh["items"][-1]["result"]["action"]=="parallel" and fresh["auto_used"]==3
         api(f"decisions/{fresh['decisions'][-1]['id']}",dict(action="approve"),204)
         fresh=wait(gid,lambda g:len(g["decisions"])==3)
         assert all(not item["result"]["missing"] for item in fresh["items"][-3:-1])
         api(f"decisions/{fresh['decisions'][-1]['id']}",dict(action="approve"),204)
-        final=wait(gid,lambda g:g["work_completed"]==6 and g["items"][-1]["state"]=="completed"
+        verify=wait(gid,lambda g:len(g["decisions"])==4)
+        assert verify["items"][-1]["result"]["capability"]=="feedback.check"
+        api(f"decisions/{verify['decisions'][-1]['id']}",dict(action="approve"),204)
+        final=wait(gid,lambda g:g["work_completed"]==8 and g["items"][-1]["state"]=="completed"
                    and g["items"][-1]["kind"]=="coordination")
         assert final["status"]=="active" and final["items"][-1]["result"]["action"]=="report"
-        assert len({item["bot_id"] for item in final["items"]})==4
+        assert len({item["bot_id"] for item in final["items"]})==5
+        file = Path(folder) / "verified.md"
+        run("examples/review.py", "--export", str(gid), "--out", file)
+        text = file.read_text(encoding="utf-8")
+        current = api(f"goals/{gid}/knowledge")[0]
+        assert text == current["content"] and "publish a license" not in text
+        assert final["items"][-2]["result"]["artifact_id"] == current["id"]
+        assert text.count("- [ ] ") == 4
+        # Old approvals and a digest alone are insufficient after the owner
+        # updates the current version, even when the text has not changed.
+        api(f"knowledge/{current['id']}", dict(version=1,content=text), method="PATCH")
+        rejected = file.with_name("old.md")
+        stale = subprocess.run([sys.executable,"-B","examples/review.py","--export",str(gid),"--out",str(rejected)],
+                               env=private, capture_output=True, text=True, timeout=10)
+        assert stale.returncode != 0 and "changed" in stale.stderr and not rejected.exists()
         run("examples/review.py",".","--state",state,"--submit")
         another=next(g["id"] for g in api("goals") if g["id"]!=gid)
         pending=wait(another,lambda g:len(g["decisions"])==1)
         api(f"decisions/{pending['decisions'][0]['id']}",dict(action="reject",message="Keep the two findings only."),204)
         declined=wait(another,lambda g:g["items"][-1]["state"]=="completed" and g["items"][-1]["result"].get("action")=="report")
         assert declined["work_completed"]==2 and declined["status"]=="active"
-        verify_tour(final, declined)
-        print("PASS four real local rule workers, redacted fixture, parallel checks, approval, report, fresh project snapshot")
+        assert not api(f"goals/{another}/knowledge")
+        verify_tour(final, declined, text)
+        print("PASS five rule workers, parallel checks, private file, independent verification, export, stale version and fresh snapshot")
     finally:
         supervisor.terminate()
         supervisor.wait(timeout=12)

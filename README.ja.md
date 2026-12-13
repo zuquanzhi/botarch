@@ -20,13 +20,13 @@ cd botarch
 bash scripts/demo.sh --workspace .
 ```
 
-端末のローカル URL を開き、一時トークンを入力すると、2 つのボットが並行して調べた結果が表示されます。**今回のみ承認** を選ぶと執筆役が利用テストの案を作成します。却下しても調査結果は残ります。外部には公開されません。
+端末のローカル URL を開き、一時トークンを入力すると、2 つのボットが並行して調べた結果が表示されます。**今回のみ承認** を選ぶと執筆役が `first-run.md` を作成し、別のボットが保存済みの内容を検証します。終了前に **メッセージと記憶** からダウンロードできます。却下しても調査結果は残ります。
 
 Linux、macOS、WSL で Bash、Go 1.22 以上、Python 3.11 以上、Docker を用意してください。調査チームに渡すのは 9 項目の真偽値だけです。モデルの API キーは不要です。Enter で一時環境を削除します。
 
 <a name="offline"></a>
 
-> **インストール不要**　[プロジェクトの ZIP](https://github.com/zuquanzhi/botarch/archive/refs/heads/main.zip) を展開し、[`docs/try.html`](docs/try.html) を開くと、承認と却下の両方を再現できます。Python だけで調べるには `python3 examples/review.py .` を実行します。
+> **インストール不要**　[プロジェクトの ZIP](https://github.com/zuquanzhi/botarch/archive/refs/heads/main.zip) を展開し、[`docs/try.html`](docs/try.html) を開くと、承認と却下の両方を再現してサンプルを保存できます。Python だけで手元のプロジェクトを調べるには `python3 examples/review.py . --out first-run.md` を実行します。
 
 ## チームでできること
 
@@ -44,6 +44,7 @@ Linux、macOS、WSL で Bash、Go 1.22 以上、Python 3.11 以上、Docker を�
 | --- | --- |
 | 目標に依頼を追加する、次の確認を予約する | [連携の仕組み](docs/coordination.md) |
 | ボットを接続し、権限や予算を設定する | [ワーカー設定](docs/runner.md) |
+| Telegram や飛書で指定した目標の進捗を確認する | [個人チャットとの連携](docs/channels.md) |
 | 自分のプログラムで作業を取得して進捗を返す | [HTTP API](docs/api.md) |
 | 同時取得、引き継ぎ、再起動からの復旧を検証する | [認証付きデモ](docs/api.md#verification) |
 

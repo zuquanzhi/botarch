@@ -72,6 +72,7 @@ small{font-size:13px;color:var(--muted)}
   <div class="actions">
     <button id="approve" class="primary" data-t="approve"></button>
     <button id="decline" data-t="decline"></button>
+    <button id="download" class="primary" hidden data-t="download"></button>
     <button id="reset" hidden data-t="reset"></button>
   </div>
   <small data-t="local"></small>
@@ -83,9 +84,9 @@ small{font-size:13px;color:var(--muted)}
   "title": "Help more people try this project",
   "status": "active",
   "plan": [
-    "Check the first run and contribution path",
-    "Draft a tester brief",
-    "Review the next change"
+    "Check setup and feedback in parallel",
+    "Draft a first-run test",
+    "Verify the saved Markdown file"
   ],
   "checks": [
     {
@@ -107,9 +108,9 @@ small{font-size:13px;color:var(--muted)}
   ],
   "proposal": {
     "plan": [
-      "Check the first run and contribution path",
-      "Draft a tester brief",
-      "Review the next change"
+      "Check setup and feedback in parallel",
+      "Draft a first-run test",
+      "Verify the saved Markdown file"
     ],
     "risk": "routine",
     "action": "delegate",
@@ -117,8 +118,14 @@ small{font-size:13px;color:var(--muted)}
     "capability": "feedback.draft",
     "instruction": "Draft a first-run test from these observations.\nAll listed indicators were found for docs.audit.\nAll listed indicators were found for community.audit."
   },
-  "draft": "Local adoption review\n- All listed indicators were found for docs.audit.\n- All listed indicators were found for community.audit.\nFirst-run test: Ask a new user to explain the project, start the example and find the first result. Record where they stop, the exact confusing step and whether they would try it again. Keep credentials, private data and raw logs out of feedback.",
-  "report": "Local adoption review\n- All listed indicators were found for docs.audit.\n- All listed indicators were found for community.audit.\nFirst-run test: Ask a new user to explain the project, start the example and find the first result. Record where they stop, the exact confusing step and whether they would try it again. Keep credentials, private data and raw logs out of feedback.\nReview the changes with a first-time user, then submit a fresh snapshot. Nothing was sent.",
+  "draft": "# First-run usability test\n\nCan a new user reach the first useful result without help?\n\n## Project checks\n\n- All listed indicators were found for docs.audit.\n- All listed indicators were found for community.audit.\n\n## Try the project\n\n- [ ] Explain what this project does in your own words.\n- [ ] Start the example using only the public instructions.\n- [ ] Find the first result and explain how to tell whether it worked.\n- [ ] Find where to send feedback without submitting it.\n\n## What to record\n\nNote the first confusing step, what you expected, what happened and whether you would try again.\n\nKeep credentials, private data and raw logs out of feedback.\n",
+  "verification": {
+    "privacy reminder": true,
+    "project findings": true,
+    "first-run checklist": true,
+    "feedback instructions": true
+  },
+  "report": "Verified first-run.md. All four document checks passed.\nAll listed indicators were found for docs.audit.\nAll listed indicators were found for community.audit.\nTry the checklist with a first-time user. Nothing was published.",
   "declined": "Stopped after the owner declined. Keep the two findings only."
 }</script>
 <script>
@@ -135,18 +142,19 @@ const copy = {
   communitydetail:["License, contribution guide, feedback form and CI configuration found.","找到了许可证、贡献指南、反馈表和持续集成配置。","ライセンス、参加ガイド、フィードバック用フォーム、CI 設定が見つかりました。"],
   pending:["Approval needed","等待审批","承認待ち"],
   prompt:["Draft a usability test from the two findings?","根据两份检查结果起草试用提纲？","調査をもとに利用テストの案を作成しますか？"],
-  reason:["Only the two checks were preauthorized. The writer needs your approval for this attempt.","只有前两项检查获得了预授权，写作 Bot 需要你批准本次执行。","事前承認済みなのは 2 件の調査だけです。執筆には今回の承認が必要です。"],
+  reason:["The owner preauthorized inspection and file verification. The writer needs approval for this draft.","项目检查和文件复核已获预授权，写作 Bot 需要你批准本次起草。","調査とファイルの検証は事前承認済みです。今回の執筆には承認が必要です。"],
   approve:["Approve once","仅批准本次","今回のみ承認"],
   decline:["Decline","拒绝","却下"],
   reset:["Try the other decision","重试另一种选择","別の選択を試す"],
-  approved:["Draft ready","提纲已完成","作成済み"],
+  approved:["File verified","文件已复核","検証済み"],
+  download:["Download first-run.md","下载 first-run.md","first-run.md を保存"],
   declined:["Declined","已拒绝","却下済み"],
-  done:["A new result has been saved","已保存一份新成果","新しい成果が保存されました"],
+  done:["A second bot verified the saved checklist","另一位 Bot 已检查保存的试用清单","別のボットが保存済みのチェックリストを検証しました"],
   declinedTitle:["The two original findings are still available","两份原始结果仍然保留","2 件の調査結果はそのまま残ります"],
   next:["The coordinator reported back. The goal remains active for your next review.","总 Bot 已提交阶段报告，目标保持进行中，方便下一轮复查。","調整役が報告しました。目標は次の確認に向けて進行中のままです。"],
-  report:[trace.report.split("First-run test: ").at(-1),"让一位新用户说明项目用途，启动示例并找到第一份结果。记录他们卡在哪里、哪条说明令人困惑、是否愿意再次试用。反馈请勿包含凭据、私人信息或原始日志。\n\n根据试用情况调整后，再提交新快照。没有对外发送内容。","新規利用者にプロジェクトの目的を説明し、例を起動して最初の成果を探してもらいます。つまずいた箇所、分かりにくかった説明、また使いたいかを記録します。認証情報、個人情報、生のログは含めません。\n\n改善後に新しいスナップショットで再確認します。外部への送信はありません。"],
+  report:[trace.report,"first-run.md 已通过四项检查，包含两份项目发现、首次试用清单、反馈说明和隐私提醒。\n\n下一步可以请一位新用户尝试这份清单。没有对外发布内容。","first-run.md は調査結果、初回手順、フィードバック方法、プライバシーに関する 4 項目の検証に合格しました。\n\n次は初めての利用者と一緒に試してください。外部には公開していません。"],
   stop:[trace.declined,"用户拒绝后已停止，只保留两项检查结果。","却下したため作業を止め、調査結果だけを残しました。"],
-  local:["Recorded with local workers and PostgreSQL. These buttons only replay a run. Nothing is sent or stored.","取自本地工作进程和 PostgreSQL 的验收记录。按钮仅回放结果，不发送或保存数据。","ローカルワーカーと PostgreSQL による検証の記録です。再生のみで送信や保存はしません。"],
+  local:["A recorded PostgreSQL run with five local bots. Decisions are replayed offline. The sample file is saved only when you download it.","取自五个本地 Bot 和 PostgreSQL 的验收记录。离线回放不会发出请求，仅点击下载时才保存样例文件。","5 つのローカルボットと PostgreSQL による実行記録です。オフラインで再生し、ダウンロードを選んだ時だけファイルを保存します。"],
   evidence:["See the original API excerpts","查看原始 API 摘录","元の API 抜粋を見る"]
 };
 const get=id=>document.getElementById(id);
@@ -171,10 +179,20 @@ function show(next) {
   get("outcome").textContent=next ? t(next==="approved" ? "report" : "stop") : "";
   get("outcome").hidden=get("reset").hidden=!next;
   get("approve").hidden=get("decline").hidden=!!next;
+  get("download").hidden=next!=="approved";
   document.querySelector("section").classList.toggle("done",!!next);
 }
 get("lang").onchange=()=>show(selection);
 get("approve").onclick=()=>show("approved");
+get("download").onclick=()=>{
+  if (selection!=="approved") return;
+  const link=document.createElement("a");
+  const url=URL.createObjectURL(new Blob([trace.draft],{type:"text/markdown;charset=utf-8"}));
+  link.href=url;
+  link.download="first-run.md";
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
 get("decline").onclick=()=>show("declined");
 get("reset").onclick=()=>show("");
 show("");

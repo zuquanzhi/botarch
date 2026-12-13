@@ -95,6 +95,7 @@ const briefSQL = `SELECT $2::jsonb || jsonb_build_object('context',jsonb_build_o
         AND (NOT $3 OR b.credential_hash IS NOT NULL)),'[]'::jsonb),
     'history',coalesce((SELECT jsonb_agg(to_jsonb(entry) ORDER BY entry.id) FROM (
         SELECT i.id,i.source_item_id,i.kind,i.capability,i.instruction,i.reason,i.state,i.result,i.branch_index,
+            i.bot_id,
             (SELECT to_jsonb(r) FROM item_reviews r WHERE r.item_id=i.id) AS review,
             d.status AS decision,d.message AS reply,
             (SELECT r.message FROM recoveries r JOIN attempts a ON a.id=r.attempt_id

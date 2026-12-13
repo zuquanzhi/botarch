@@ -20,13 +20,13 @@ cd botarch
 bash scripts/demo.sh --workspace .
 ```
 
-Open the local URL and enter the temporary token printed in your terminal. Two specialists have checked the project in parallel. Choose **Approve once** to have a writer draft a usability test, or decline and keep both findings. Nothing gets published.
+Open the local URL and enter the temporary token printed in your terminal. Two specialists have checked the project in parallel. Choose **Approve once** to have a writer prepare `first-run.md`. A separate bot checks the saved file. Download it under **Messages & memory** before you leave. Declining keeps both findings.
 
-Use Bash, Go 1.22+, Python 3.11+ and Docker on Linux, macOS or WSL. Only nine yes/no indicators are passed to the review team. No model keys are required. Press Enter to remove the temporary workspace.
+Use Bash, Go 1.22+, Python 3.11+ and Docker on Linux, macOS or WSL. The local team receives nine yes/no indicators from the project. No model keys are required. Nothing gets published. Press Enter to remove the temporary workspace.
 
 <a name="offline"></a>
 
-> **Try it offline.** [Download the project ZIP](https://github.com/zuquanzhi/botarch/archive/refs/heads/main.zip), extract it and open [`docs/try.html`](docs/try.html) to replay both decisions. With Python alone, `python3 examples/review.py .` checks a local repository.
+> **Try it offline.** [Download the project ZIP](https://github.com/zuquanzhi/botarch/archive/refs/heads/main.zip), extract it and open [`docs/try.html`](docs/try.html) to replay both decisions and save a sample checklist. With Python alone, run `python3 examples/review.py . --out first-run.md` to make one for a local repository.
 
 ## What you can do
 
@@ -44,6 +44,7 @@ Use Bash, Go 1.22+, Python 3.11+ and Docker on Linux, macOS or WSL. Only nine ye
 | --- | --- |
 | Follow up on a goal or schedule its next review | [Coordination](docs/coordination.md) |
 | Connect a bot and set permissions and limits | [Worker guide](docs/runner.md) |
+| Check selected goals through Telegram or Feishu | [Private message relays](docs/channels.md) |
 | Claim work and send progress from my own code | [HTTP API](docs/api.md) |
 | Reproduce contention, takeover and restart recovery | [Two authenticated scenarios](docs/api.md#verification) |
 

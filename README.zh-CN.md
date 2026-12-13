@@ -20,13 +20,13 @@ cd botarch
 bash scripts/demo.sh --workspace .
 ```
 
-用终端显示的地址和临时令牌打开工作区。你会看到两份并行完成的检查结果，以及一项等待审批的写作任务。点击 **仅批准本次**，写作 Bot 会起草试用提纲。即使拒绝，检查结果也会保留。
+用终端显示的地址和临时令牌打开工作区。两位 Bot 已经并行完成检查。点击 **仅批准本次**，写作 Bot 会生成 `first-run.md`，再由另一位 Bot 复核文件。退出前可在 **消息与记忆** 下载清单。即使拒绝，原来的两份检查结果也会保留。
 
-需要 Bash、Go 1.22+、Python 3.11+ 和 Docker，支持 Linux、macOS 或 WSL。演示只传递九项检查的布尔值，不需要模型密钥。按 Enter 退出并清理临时数据。
+需要 Bash、Go 1.22+、Python 3.11+ 和 Docker，支持 Linux、macOS 或 WSL。团队从项目中只接收九项检查的布尔值，无需模型密钥，也不会对外发布。按 Enter 退出并清理临时数据。
 
 <a name="offline"></a>
 
-> **免安装体验**　[下载项目 ZIP](https://github.com/zuquanzhi/botarch/archive/refs/heads/main.zip)，解压后双击 [`docs/try.html`](docs/try.html)，即可回放两种审批结果。只有 Python 时，运行 `python examples/review.py .` 就能在本机检查项目。
+> **免安装体验**　[下载项目 ZIP](https://github.com/zuquanzhi/botarch/archive/refs/heads/main.zip)，解压后双击 [`docs/try.html`](docs/try.html)，即可回放两种审批结果并下载样例。只有 Python 时，运行 `python examples/review.py . --out first-run.md` 就能为本地项目生成清单。
 
 ## 一个工作区，跟进多个目标
 
@@ -44,6 +44,7 @@ bash scripts/demo.sh --workspace .
 | --- | --- |
 | 给现有目标追加请求，安排下一次复查 | [目标与协作](docs/coordination.md) |
 | 接入本地或远程 Bot，配置权限和额度 | [执行器指南](docs/runner.md) |
+| 从 Telegram 或飞书查看指定目标的进度 | [私聊转发接入](docs/channels.md) |
 | 用自己的程序领取工作、回报进度 | [HTTP API](docs/api.md) |
 | 验证并发、接管和重启恢复 | [运行两组鉴权演示](docs/api.md#verification) |
 

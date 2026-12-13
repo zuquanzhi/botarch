@@ -9,6 +9,18 @@ import planner
 
 
 class PlannerTests(unittest.TestCase):
+    def test_generic_follow_up_does_not_rescan_an_old_snapshot(self):
+        profile = json.dumps(dict(profile="project-review-v2", facts={"readme": True}))
+        job = dict(kind="coordination", instruction="Check for new feedback", context=dict(
+            title="Check a project", kind="work", constraints=profile, history=[],
+            capabilities=["docs.audit", "community.audit", "feedback.draft", "feedback.check"],
+            last_report="Previous summary"))
+        outcome = planner.coordinate(job)
+        self.assertEqual(outcome["action"], "report")
+        self.assertIn("--follow", outcome["message"])
+        job["instruction"] = profile
+        self.assertEqual(planner.coordinate(job)["action"], "parallel")
+
     def decide(self, history=(), counts=None, capabilities=None, title="Improve a software project", kind="work"):
         return planner.coordinate(dict(kind="coordination", instruction=title, context=dict(
             title=title, kind=kind, constraints="Only offline fixtures", history=list(history),

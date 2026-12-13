@@ -389,8 +389,14 @@ async function offlineTour(browser) {
     await page.locator("#approve").click();
     const accepted = await page.locator("#outcome").innerText();
     assert.ok(accepted.length > 20);
+    const [file] = await Promise.all([page.waitForEvent("download"), page.locator("#download").click()]);
+    assert.equal(file.suggestedFilename(), "first-run.md");
+    const actual = await require("node:fs/promises").readFile(await file.path(), "utf8");
+    assert.equal(actual, JSON.parse(await page.locator("#trace").textContent()).draft);
+    await file.delete();
     await page.locator("#reset").click();
     await page.locator("#decline").click();
+    assert.equal(await page.locator("#download").isVisible(), false);
     assert.notEqual(await page.locator("#outcome").innerText(), accepted);
     await page.locator("#reset").click();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));

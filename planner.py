@@ -38,7 +38,7 @@ def project_facts(request):
         payload = json.loads(request)
     except (ValueError, TypeError):
         return None
-    if not isinstance(payload, dict) or payload.get("profile") != "project-review-v1":
+    if not isinstance(payload, dict) or payload.get("profile") not in ("project-review-v1", "project-review-v2"):
         return None
     facts = payload.get("facts")
     if not isinstance(facts, dict) or not facts or not all(
@@ -48,7 +48,7 @@ def project_facts(request):
 
 
 def project_review(facts, steps, history, active):
-    plan = ["Check the first run and contribution path", "Draft a tester brief", "Review the next change"]
+    plan = ["Check setup and feedback in parallel", "Draft a first-run test", "Verify the saved Markdown file"]
     audit = ["docs.audit", "community.audit"]
     missing = set(audit + ["feedback.draft"]) - active
     if missing:
@@ -57,16 +57,42 @@ def project_review(facts, steps, history, active):
         return dict(action="parallel", plan=plan, reason="Review two independent paths through the project.",
                     tasks=[delegate(cap, json.dumps(facts, sort_keys=True),
                                     "Check only the supplied public project indicators.") for cap in audit])
-    evidence = {item["capability"]: item["result"] for item in history
+    evidence = {item["capability"]: item for item in history
                 if item["kind"] == "work" and item["state"] == "completed"}
-    if "feedback.draft" in evidence:
-        return report(summary(evidence["feedback.draft"], 2600) +
-                      "\nReview the changes with a first-time user, then submit a fresh snapshot. Nothing was sent.", plan)
-    if all(cap in evidence for cap in audit):
-        findings = [summary(evidence[cap], 800) for cap in audit]
-        return dict(delegate("feedback.draft", "Draft a first-run test from these observations.\n" + "\n".join(findings),
-                             "Turn the two findings into one local usability check. Do not publish."), plan=plan)
-    return report("A reviewer could not finish. Check the recorded attempts and submit a fresh snapshot.", plan)
+    writer = evidence.get("feedback.draft")
+    checks = evidence.get("feedback.check")
+    findings = [summary(evidence[cap]["result"], 800) for cap in audit if cap in evidence]
+    reason = "Turn the two findings into one local usability check. Do not publish."
+    risk = "routine"
+    if writer:
+        # A second pass may push the original audits out of the eight-item
+        # history. Reuse the exact findings supplied to the writer.
+        findings = writer["instruction"].splitlines()[1:]
+        output = writer["result"]
+        if not isinstance(output, dict) or not re.fullmatch("[a-f0-9]{64}", str(output.get("sha256", ""))):
+            return report("No verifiable file was returned. " + summary(output, 2400), plan)
+        if "feedback.check" not in active:
+            return report("The draft is saved. No file reviewer is available.", plan)
+        if not checks or checks["id"] < writer["id"]:
+            spec = dict(item_id=writer["id"], sha256=output["sha256"], findings=findings)
+            return dict(delegate("feedback.check", json.dumps(spec, ensure_ascii=False),
+                                 "Read the exact attachment and verify it against both findings."), plan=plan)
+        result = checks["result"]
+        if (isinstance(result, dict) and result.get("accepted") is True
+                and result.get("source_item_id") == writer["id"] and result.get("sha256") == output["sha256"]
+                and writer["bot_id"] != checks["bot_id"]):
+            return report("Verified first-run.md. " + summary(result) + "\n" + "\n".join(findings) +
+                          "\nTry the checklist with a first-time user. Nothing was published.", plan)
+        if (not isinstance(result, dict) or result.get("retryable") is not True
+                or steps.get("feedback.draft", 0) >= 2):
+            return report("The file could not be verified. " + summary(result), plan)
+        reason = "Revise the draft once after review. " + summary(result)
+        risk = "direction"
+    if len(findings) != 2:
+        return report("A reviewer could not finish. Inspect the recorded attempts and submit a fresh snapshot.", plan)
+    instruction = ("Revise once. " + summary(checks["result"], 350).replace("\n", " ") if writer
+                   else "Draft a first-run test from these observations.")
+    return dict(delegate("feedback.draft", instruction + "\n" + "\n".join(findings), reason, risk), plan=plan)
 
 
 def routes(title, kind, active):
@@ -134,7 +160,12 @@ def coordinate(job):
             if steps.get(blocked["capability"], 0) >= 2:
                 return report("Repeated blocker. " + summary(blocked["result"]))
             return dict(action="ask", message="A specialist needs guidance. " + summary(blocked["result"]))
-    facts = project_facts(request) or project_facts(context["constraints"])
+    facts = project_facts(request)
+    if not facts and project_facts(context["constraints"]):
+        if context.get("last_report"):
+            return report("Submit a new local project snapshot with examples/review.py --follow. "
+                          "The previous snapshot may be out of date.")
+        facts = project_facts(context["constraints"])
     if facts is not None:
         return project_review(facts, steps, history, active)
     title = context["title"]

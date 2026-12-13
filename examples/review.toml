@@ -23,4 +23,15 @@ adapter = "review"
 [[bots]]
 name = "test-writer"
 capabilities = ["feedback.draft"]
-adapter = "review"
+mode = "json"
+executable = "review_bot.py"
+collaborate = true
+backoff = 0.5
+
+[[bots]]
+name = "test-reviewer"
+capabilities = ["feedback.check"]
+mode = "json"
+executable = "review_bot.py"
+read_artifacts = true
+backoff = 0.5
