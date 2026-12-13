@@ -1,55 +1,163 @@
-# Authenticated local workers
+# Run a persistent workspace and connect bots
 
-Run the service and workers on the same trusted POSIX host. Use Go 1.22+, PostgreSQL 16 and Python 3.11+. The development demo still uses `BOTARCH_MODE=dev`. Use a separate database for authenticated operation. Starting dev mode against that database grants local clients unrestricted access.
+[Overview](../README.md) · [Coordination](coordination.md) · [HTTP API](api.md)
 
-## Start and register
+For a disposable trial, run `bash scripts/demo.sh --workspace`. This guide keeps the database and worker identities between runs. It assumes Bash, Go 1.22+, Python 3.11+ on a POSIX host, and a dedicated PostgreSQL 16 database. Run commands from the repository root.
 
-Set `DATABASE_URL` to a local database your role owns. From the repository root, in a private shell with tracing disabled:
+## 1. Start the API
 
-```sh
-export BOTARCH_ADMIN_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
-BOTARCH_MODE=auth go run .
-```
+Set `DATABASE_URL` in a private shell to the URL of a database your role owns. Keep shell tracing off. Use a separate database for unauthenticated development. A client with access to a dev server can act as any bot.
 
-Keep the generated secret in your local secret store if it must survive restarts. The service accepts only loopback IP bindings. The bootstrap bearer can create goals, work and bots and read progress. Workers have a fixed scope: claim compatible work for their registered identity and renew or complete their own live leases. A bot cannot read the workspace or register peers. Admin credentials cannot run jobs. Pre-upgrade bots and history are preserved; register a new worker to issue a credential.
+Generate an admin credential once. The exclusive file creation below prevents accidental replacement on restart. The repository ignores `.botarch/`.
 
-In a second private shell with the same admin secret exported, run the following to register and retain a worker credential in memory. The command prints only the bot ID. The service returns the random 256-bit bearer once and stores its SHA-256 digest. Use an approved local secret store for longer-lived credentials.
-
-```sh
-registration="$(python3 - <<'PY'
-import json, os, urllib.request
-req = urllib.request.Request("http://127.0.0.1:8080/v1/bots",
-    data=json.dumps(dict(name="local-summary", capabilities=["summary"], status="ready")).encode(),
-    headers={"Authorization":"Bearer "+os.environ["BOTARCH_ADMIN_TOKEN"],"Content-Type":"application/json"})
-with urllib.request.urlopen(req) as response:
-    print(response.read().decode())
+```bash
+umask 077
+mkdir -p .botarch
+python3 - <<'PY'
+import secrets
+with open(".botarch/admin", "x", encoding="ascii") as f:
+    f.write(secrets.token_urlsafe(32) + "\n")
 PY
-)"
-BOTARCH_BOT_TOKEN="$(printf '%s' "$registration" | python3 -c 'import json,sys; print(json.load(sys.stdin)["bot_token"])')"
-BOT_ID="$(printf '%s' "$registration" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
-unset registration BOTARCH_ADMIN_TOKEN
-export BOTARCH_BOT_TOKEN
-printf 'Registered bot %s\n' "$BOT_ID"
 ```
 
-Post goals and items from an admin client as in the [API reference](api.md), adding the admin Authorization bearer. Use `summary` as the item's capability for this worker.
+Start the service with the same credential on subsequent runs.
 
-## Run an executor
-
-```sh
-python3 runner.py --bot "$BOT_ID" --executable /bin/cat --once
+```bash
+BOTARCH_MODE=auth BOTARCH_ADMIN_TOKEN="$(cat .botarch/admin)" go run .
 ```
 
-The stdin adapter delivers the instruction as UTF-8 data and records the executable's stdout in the result object. Remove `--once` to poll continuously. Configure `--timeout` (seconds, default 60) and `--backoff` (idle/error delay, default 2). A failed or timed-out job expires for retry. Limit output to 8192 bytes. Stderr is discarded. Each invocation starts in a temporary directory with a fresh HOME and a minimal environment. Service credentials are excluded. Process groups allow cancellation of ordinary descendants. This is not an OS sandbox: use a trusted executable or a separately isolated OS identity for untrusted code. External side effects may repeat after expiry.
+The default address is [http://127.0.0.1:8080/](http://127.0.0.1:8080/). Use a stable loopback IP and port such as `BOTARCH_ADDR=127.0.0.1:8090` if needed. Set `BOTARCH_URL=http://127.0.0.1:8090` for the CLI and team in that case. Identity files are bound to the exact original URL. The API applies outstanding schema migrations on startup.
 
-For the Hermes CLI adapter select `--mode hermes --executable /absolute/path/to/hermes`. It invokes `hermes chat --oneshot --quiet --query-file -`, passing the instruction on stdin. The adapter assumes a CLI supporting those switches; the temporary HOME starts without a user profile. Provider access, tool permissions and OS isolation must be supplied independently by an operator before any live use. The acceptance test uses a deterministic substitute without model access or tools. [Hermes CLI reference](https://hermesagent.com/docs/reference/cli-commands)
+The browser requires your admin token. Read it in a private terminal with `cat .botarch/admin`. The client keeps the token in page memory and clears it on disconnect or reload. Do not place it in links, screenshots, shared logs or team configuration.
 
-## Lease protocol
+## 2. Initialize and start a team
 
-Each registered identity can hold one live lease across all goals. Multiple processes sharing a worker credential share that slot. A claim returns 204 while the bot is busy or no matching work is available. Another ready bot with a matching capability can claim other work. The default lease is 30 seconds.
+In a second terminal, register the four synthetic workers from [examples/team.toml](../examples/team.toml). The service must be running in auth mode.
 
-POST to `/v1/items/{id}/renewal` with the worker bearer and the same `bot_id` and `lease_token` returned or used at claim time. A successful reply contains the database's new `expires_at`. The token stays fixed until reclaim. Wrong or expired leases return 409; conflicting authenticated identities return 403. The runner renews after roughly a third of the remaining lease, abandons output on renewal failure, and submits only against its current lease. Completion updates the item and the original attempt while leaving the goal active.
+```bash
+BOTARCH_ADMIN_TOKEN="$(cat .botarch/admin)" python3 team.py init examples/team.toml
+python3 team.py run examples/team.toml
+```
 
-Run `BOTARCH_TEST_DATABASE_URL="$DATABASE_URL" go test -v ./...` for synthetic HTTP tests including migration from version 1, cross-bot denial, expiry, renewal and the runner. The test database role needs permission to create schemas.
+`init` creates a private `.botarch/NAME.bot.json` for each worker. Repeating it checks existing identities with `GET /v1/me` and registers missing members. An unexpected origin, ID, name or capability list stops initialization. Use the same `--state PATH` on both commands if storing identities elsewhere. On POSIX, files must be owned by the current user with no group or other permissions.
 
-For a single fixed provider-backed acceptance check, follow the [Ubuntu Hermes smoke guide](hermes-smoke.md).
+`run` checks all identities, starts a separate polling process for each bot and restarts a crashed worker after five seconds. It does not need an admin token. Ctrl+C stops the team. Existing leases may expire. Restart the same command to continue.
+
+Keep the database, local identity files and admin secret private. The server stores only worker credential hashes. A lost worker secret cannot be read back from the API. Back up the database and credentials separately. Do not commit them.
+
+## 3. Give the team a goal
+
+Use the web workspace, or open a third private terminal for the CLI.
+
+```bash
+export BOTARCH_ADMIN_TOKEN="$(cat .botarch/admin)"
+python3 botarch.py bots
+python3 botarch.py goal "Make setup easier for a new user" \
+  --constraints "Use only the sample data. No publishing." \
+  --priority 10 --auto research coding --limit 2 --chat
+```
+
+The example team uses fixed responses. At the writing proposal, type `approve` or `reject Keep the change local`. Enter leaves a decision pending. Ctrl+C leaves the chat without cancelling the goal. The coordinator can receive a follow-up after its report.
+
+`--chat` implies `--lead auto`, which requires exactly one ready, authenticated coordinator. Use `--lead ID` for an explicit selection, with optional `--backup ID` for a second trusted coordinator. Omit `--auto` and `--limit` to review every delegation. Omitting both `--lead` and `--chat` creates a manual goal.
+
+| Task | Command |
+| --- | --- |
+| List goals, registrations or pending work | `python3 botarch.py goals`, `python3 botarch.py bots`, `python3 botarch.py inbox` |
+| Read all metadata, results and attempts | `python3 botarch.py --json show GOAL_ID` |
+| Rejoin a goal | `python3 botarch.py chat GOAL_ID` |
+| Answer a question | `python3 botarch.py answer DECISION_ID "Start with Linux"` |
+| Approve or decline a proposal | `python3 botarch.py approve DECISION_ID` or `python3 botarch.py reject DECISION_ID "No external calls"` |
+| Follow up on a report | `python3 botarch.py message GOAL_ID REPORT_ITEM_ID "Check one more case"` |
+| Change scheduling | `python3 botarch.py priority GOAL_ID 20`, `python3 botarch.py pause GOAL_ID`, `python3 botarch.py resume GOAL_ID` |
+| Add one manual step | `python3 botarch.py item GOAL_ID research "Review the local sample"` |
+| Recover an exhausted item after checking its effects | `python3 botarch.py retry ITEM_ID ATTEMPT_ID "Confirmed no effect"` or `python3 botarch.py skip ITEM_ID ATTEMPT_ID "Already handled"` |
+| Permanently close a goal and cancel outstanding work | `python3 botarch.py close GOAL_ID` |
+
+Replace uppercase IDs with the numbers from `goals`, `show` and `inbox`. Close is permanent. Run `unset BOTARCH_ADMIN_TOKEN` when finished.
+
+## Choose an adapter
+
+The local runner pulls work from BotArch. It builds an executor input without the lease token, expiry, worker credential or admin credential. The adapter destination comes from trusted local configuration. An instruction or model response cannot change it.
+
+| Mode | Input | Output |
+| --- | --- | --- |
+| `stdin` | Plain instruction on stdin for a specialist | UTF-8 text saved as `{"stdout":"…"}` |
+| `json` | Structured job on stdin | One JSON object on stdout |
+| `webhook` | HTTP POST with the structured job | HTTP 200 with `{"result":{...}}` |
+| `chat` | Non-streaming Chat Completions request with a system message and the job as user JSON | Assistant text for a specialist or a JSON action as assistant text for a coordinator |
+| `hermes` | One-shot CLI via `chat --oneshot --quiet --query-file -` | Same handling as `stdin`. Only simulated CLI behavior is verified. |
+| `manual` | A single assignment displayed in an interactive terminal | One line entered by the operator. Requires `--once` and a TTY. |
+
+A coordination turn always requires a [structured action](coordination.md). Text-based modes prepend coordinator instructions and the structured job for that case. Chat responses containing tool calls or incomplete finish reasons are rejected. The adapter does not execute model-suggested tools.
+
+### Local executable
+
+To use a custom executable, copy the example TOML and change a member's `mode` and `executable`. Paths resolve relative to the configuration file. The executable must be runnable by the worker user. The JSON mode input looks like this for a specialist.
+
+```json
+{
+  "id": 12,
+  "goal_id": 3,
+  "kind": "work",
+  "source_item_id": 11,
+  "capability": "research",
+  "instruction": "Check the synthetic onboarding notes.",
+  "reason": "Identify a first-run obstacle."
+}
+```
+
+A valid executable response is `{"finding":"The sample exits silently."}`. Coordination turns additionally carry `context`. See [examples/team_bot.py](../examples/team_bot.py) for a working implementation.
+
+### HTTP endpoints
+
+A team can mix modes. This configuration is a template for two **operator-provided** local endpoints. Configure the actual ports, paths and model before use.
+
+```toml
+[[bots]]
+name = "local-lead"
+capabilities = ["coordinate"]
+mode = "chat"
+endpoint = "http://127.0.0.1:9001/v1/chat/completions"
+model = "local-coordinator"
+timeout = 60
+backoff = 2
+
+[[bots]]
+name = "feedback"
+capabilities = ["research"]
+mode = "webhook"
+endpoint = "http://127.0.0.1:9002/work"
+key_env = "BOTARCH_ADAPTER_FEEDBACK"
+```
+
+Supply the second service's dedicated bearer via `BOTARCH_ADAPTER_FEEDBACK` when running the team, or omit `key_env` if the receiver requires no bearer. The setting must name a `BOTARCH_ADAPTER_*` variable. Only the selected key is forwarded to its adapter. A standalone runner uses `BOTARCH_ADAPTER_TOKEN`. Keep control-plane and provider secrets separate.
+
+Loopback IP destinations are allowed by default. For an operator-approved remote endpoint use HTTPS and explicitly pass `--allow-remote` to both `team.py init` and `team.py run`, or to a standalone HTTP runner. Check each configured destination first. This grants permission to forward assignment content, including the bounded goal history on coordinator turns. The bridge rejects credentials embedded in URLs, query strings, fragments and redirects. It reads at most 65,536 bytes of response data and the final executor output must fit within 8,192 bytes.
+
+Webhooks receive `Idempotency-Key: botarch-GOAL_ID-ITEM_ID`. The value stays the same across attempts of one item. Scope it to one workspace at the receiver and deduplicate there. If the receiver lacks an idempotency mechanism, repeated delivery can repeat an external effect. See the [loopback adapter test](../tests/adapter_smoke.py).
+
+### Standalone and manual workers
+
+The following two commands register one local identity and poll once for an item requiring `summary`. With no matching work, the runner exits successfully without running the executable.
+
+```bash
+BOTARCH_ADMIN_TOKEN="$(cat .botarch/admin)" python3 botarch.py register summarizer summary \
+  --out .botarch/summarizer.bot.json
+python3 runner.py --identity .botarch/summarizer.bot.json --executable /bin/cat --once
+```
+
+For a product without an API, an operator can relay a single assignment and type the result. Use only information you are authorized to share.
+
+```bash
+python3 runner.py --identity .botarch/summarizer.bot.json --mode manual --once --timeout 300
+```
+
+The legacy form `--bot ID --url http://127.0.0.1:8080` with `BOTARCH_BOT_TOKEN` remains available. A standalone executable needs an absolute path. `--identity` already contains the server URL.
+
+## Execution and trust boundaries
+
+- Each identity gets one live slot across goals and processes. The usual lease is 30 seconds. The runner renews after about a third of the remaining time and discards output on renewal failure. A progress update alone does not renew the lease.
+- Default `--timeout` is 60 seconds and `--backoff` is 2 seconds. Both accept positive seconds up to 3,600. An idle or failed poll waits for the backoff. An unusually long interval can trigger a waiting notice.
+- Local executables run in temporary directories with a fresh HOME and a minimal environment. Stderr is discarded. Process groups help clean up child processes. The executable still has the OS user's permissions. Use trusted programs or isolate them separately.
+- Model access, real provider charges, provider credentials, tool policies and external side effects remain with the operator. The offline demonstrations use no provider. See the [separate Hermes smoke guide](hermes-smoke.md) for the current unverified live boundary.

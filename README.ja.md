@@ -1,34 +1,81 @@
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/botarch-dark.svg"><img src="assets/botarch.svg" width="96" height="96" alt="BotArch のロゴ"></picture></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/botarch-dark.svg">
+    <img src="assets/botarch.svg" width="96" height="96" alt="BotArch のロゴ">
+  </picture>
+</p>
 <h1 align="center">BotArch</h1>
-<p align="center">仕事や暮らしの長期目標を、複数のボットで分担するためのスケジューラー。</p>
+<p align="center"><strong>長期目標をボットのチームに任せ、重要な判断は自分の手で。</strong></p>
+<p align="center">
+  <a href="https://github.com/zuquanzhi/botarch/actions/workflows/ci.yml"><img src="https://github.com/zuquanzhi/botarch/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.22%2B-087AA1" alt="Go 1.22+"></a>
+  <a href="docs/runner.md"><img src="https://img.shields.io/badge/Python-3.11%2B-366A96" alt="Python 3.11+"></a>
+  <a href="migrations"><img src="https://img.shields.io/badge/PostgreSQL-16-335B82" alt="PostgreSQL 16"></a>
+</p>
+<p align="center">
+  <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a>
+</p>
+<p align="center"><a href="#クイックスタート">クイックスタート</a> · <a href="docs/runner.md">ボットの接続</a> · <a href="docs/coordination.md">連携の仕組み</a> · <a href="docs/api.md">HTTP API</a></p>
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
+**BotArch は長期目標のためのセルフホスト型スケジューラーです。** 複数のボットが一つの目標に向けて作業を引き継ぎ、一つのボットが複数の目標を担当できます。Go サービスが能力、優先度、空き状況に合わせて作業を割り当て、PostgreSQL が理由、成果、判断、実行履歴を記録します。
 
-BotArch はセルフホスト型のスケジューラーです。複数のボットで一つの長期目標を引き継ぐことも、一つのボットが複数の目標を担当することもできます。Go の HTTP サービスが能力、優先度、空き状況に応じて作業を割り当てます。成果と担当履歴は PostgreSQL に残り、一つの作業が終わっても目標は継続します。
+> **「このオープンソースプロジェクトをもっと多くの人に使ってほしい」**。調査役が初めて使う人のつまずきを見つけ、開発役が修正案を出し、執筆役が導入手順をまとめます。調整役が経過を報告した後も、目標は `active` のままです。
 
-## 認証付きデモを実行する
+![調査と開発の成果、執筆の承認待ちを表示した BotArch の画面](assets/workspace.png)
 
-リポジトリのルートで次のコマンドを実行します。Bash、Go 1.22 以降、Python 3.11 以降（`python3`）、Docker が必要です。ローカルに PostgreSQL 16 があれば、スキーマを作成できるテスト用接続先を `BOTARCH_TEST_DATABASE_URL` に指定すると Docker は不要です。
+## クイックスタート
 
-```sh
+Linux、macOS、WSL などの POSIX 環境で Bash、Go 1.22 以上、Python 3.11 以上（`python3`）、Docker を用意します。実際の PostgreSQL 16 と 4 つのローカル模擬ボットを使います。モデルの API キーや外部アカウントは不要です。
+
+```bash
+git clone https://github.com/zuquanzhi/botarch.git
+cd botarch
+bash scripts/demo.sh --workspace
+```
+
+1. 端末に表示されたローカル URL を開き、一時的な管理トークンを入力します。画面は日本語、英語、簡体字中国語に対応しています。再読み込みすると再接続が必要です。
+2. 調査と開発の成果を確認します。この 2 種類の作業だけが合計 2 回まで事前承認されています。**今回のみ承認** で執筆に進むか、**却下** を選んで調整役に理由を伝えます。
+3. 報告を受けたら **追加の依頼** を送れます。別の目標を作成して、同じチームで分担する様子も確認できます。模擬ボットは導入手順の改善という固定のシナリオで動きます。
+4. 元の端末で Enter または Ctrl+C を押すと、一時データベース、プロセス、認証情報を片付けます。データを残すには[常設ワークスペースの手順](docs/runner.md)をご覧ください。
+
+## 作業を引き継ぐ仕組み
+
+| 状況 | BotArch の動作 |
+| --- | --- |
+| 複数の目標が同じ能力を必要とする | 空きのあるボットは優先度の高い作業から取得します。同じ登録情報を使うプロセスが同時に持てる有効なリースは合計 1 件です。別のボットは並行して作業できます。 |
+| 専門ボットが成果を返す | 成果の保存と次の調整作業の登録を同じトランザクションで行います。調整役は次の作業を提案するか、質問または報告を返します。 |
+| 費用、権限、方針変更、外部操作、取り消せない処理が関わる | 申告されたリスクは受信箱に届きます。事前承認した通常作業だけが指定回数まで自動実行されます。既定では毎回承認が必要です。 |
+| ワーカーが停止する | 通常の作業は期限切れ後に別の適任ボットが取得できます。個別承認済みの作業は、影響を確認してから再試行またはスキップします。古いトークンによる提出は `409` になります。 |
+| 調整役が応答しない | 目標作成時に予備の調整役を指定できます。リース失効後または 2 分間の待機後に同じ目標の履歴を受け取れるため、信頼できる相手だけを指定します。 |
+| サービスが再起動する | API は PostgreSQL から進捗と承認待ちを読み出します。一時停止は新しい作業の取得を止めます。目標の終了は利用者が決めます。 |
+
+## 自分のボットを接続する
+
+[チーム設定](examples/team.toml)でローカルコマンド、構造化 JSON、Webhook、Chat Completions 互換のエンドポイントを組み合わせられます。API のない製品には対話式の `manual` モードを使えます。制御用サービスはループバックだけで待ち受けます。リモート HTTPS への転送には明示的な許可が必要です。
+
+[常設サービスとワーカー](docs/runner.md)を起動した後は、端末からも目標を作成できます。次の例では利用可能な調整役が 1 つあると想定しています。複数の場合は `--lead ID` で選び、必要なら `--backup ID` を追加します。
+
+```bash
+python3 botarch.py goal "Make setup easier for a new user" \
+  --priority 10 --auto research coding --limit 2 --chat
+```
+
+Ctrl+C で対話を離れ、`python3 botarch.py goals` で番号を調べ、`python3 botarch.py chat ID` で再開できます。すべての目標の判断待ちは Web の受信箱で確認できます。
+
+## 動作の検証
+
+```bash
 bash scripts/demo.sh
 ```
 
-既定ではループバックに限定した一時的な PostgreSQL 16 コンテナを起動します。実行ごとに専用スキーマ、管理者用の認証情報、ボットごとの認証情報を作成し、終了時に片付けます。外部アカウントやモデルは使いません。デモのリースは 2 秒で、通常のサービスでは既定の 30 秒です。
+既定で一時的な PostgreSQL を起動します。スキーマを作成できるテスト用接続先を `BOTARCH_TEST_DATABASE_URL` に指定すれば Docker は不要です。各シナリオは独立して実行されます。自動デモのリースは 2 秒、通常のサービスでは 30 秒です。
 
-| 手順 | 仕事 · プロジェクトの利用促進（優先度 10） | 暮らし · 毎週の読書（優先度 1） |
-|---|---|---|
-| 暮らしの目標を先に登録 | A が先に利用者の声を調査 | A は作業中なので B が選書を担当 |
-| A が更新を停止 | B が引き継ぎ、A の古いトークンによる提出は `409` | 成果は保持 |
-| 調整役が後続作業を追加 | 執筆できる A が調査結果から導入手順を作成 | A が執筆後に読書の時間帯を調査 |
-| 再起動後に API で確認 | 目標は継続中、成果 2 件、担当履歴 3 件 | 目標は継続中、成果 2 件、担当履歴 2 件 |
+- [2 つの目標と 2 つのボット](demo.py)で優先順位、同時取得、引き継ぎ、古いトークンの拒否を確認します。後続作業はクライアントの固定ルールで追加します。再起動後に API から継続中の目標 2 件、成果 4 件、取得履歴 5 件を照合します。
+- [4 つのボットによる連携](tests/team_demo.py)では執筆の承認待ちで API を再起動し、承認後に執筆役と調整役が再開します。専門ボットの成果 3 件と作業のつながりを検証します。
+- [CI](.github/workflows/ci.yml) ではデータベースの移行、Go の競合検出、独立プロセス、模擬 HTTP 接続、Chrome での操作も確認します。[検証コマンド](docs/api.md#verification)をご覧ください。
 
-A が担当できる作業が二つある場合も、同じボットによる同時取得は一件だけ成功します。各ボットの有効なリースは一つです。期限切れの作業は再実行される場合があります。古いトークンによる書き込みは拒否されますが、外部操作の冪等性は別途確保する必要があります。
+## 現在の範囲
 
-## 現在の対応範囲
+信頼できる単一のワークスペースを想定しています。自動実行は調整役が申告したリスクと利用者が許可した能力に基づきます。回数制限で実費は制限できません。実行側でツールの権限と外部操作の冪等性を管理してください。ボット間で私的なチャットを自動的に取り込むことはありません。デモは固定ルールで動き、実際の計画能力は接続する調整役に依存します。**実際の Hermes による推論は未検証です。** テストでは模擬 CLI を使っています。
 
-将来は、調整役のボットに達成したいことを伝えるだけで、進捗の確認と次の作業の提案を任せられるようにする予定です。調査、開発、執筆、日常の作業は専門のボットが分担し、方針の変更、支出、権限の拡大や取り消せない操作は利用者が判断します。
-
-デモの調整役は管理 API で成果を読み、元の作業番号と必要な情報を次の指示に含めます。二つの規則は人が事前に定義しています。実運用では目標、能力、後続作業を人または信頼できるクライアントが指定します。自律的な計画、プラットフォーム間の対話、予算承認は今後の課題です。Hermes は模擬 CLI でのみ確認済みです。
-
-[HTTP API とテスト](docs/api.md) · [認証とローカル実行](docs/runner.md) · [デモのコード](demo.py) · [Hermes の検証手順](docs/hermes-smoke.md)
+[連携プロトコル](docs/coordination.md) · [ワーカーと認証情報](docs/runner.md) · [HTTP API](docs/api.md) · [Hermes の検証手順](docs/hermes-smoke.md)
