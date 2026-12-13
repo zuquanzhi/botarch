@@ -57,6 +57,17 @@ class IdentityTests(unittest.TestCase):
 
 
 class BridgeTests(unittest.TestCase):
+    def test_container_image_is_data_and_never_a_docker_option(self):
+        for image in ("--privileged", "-v", "", "bad image", "foo\nbar", "/", None):
+            with self.subTest(image=image), self.assertRaises(ValueError):
+                runner.isolated_args(image, Path("/tmp/fixture"))
+        image = "localhost:5000/worker:v2"
+        args = runner.isolated_args(image, Path("/tmp/fixture"))
+        self.assertEqual(args[-1], image)
+        for required in ("--network=none", "--pull=never", "--read-only", "--user=65534:65534",
+                         "--cap-drop=ALL", "--security-opt=no-new-privileges", "--rm", "--cidfile"):
+            self.assertIn(required, args)
+
     def test_adapter_and_workspace_destinations_are_separate(self):
         for origin in ["http://127.0.0.1:9000", "http://[::1]"]:
             botarch.local_origin(origin)

@@ -48,6 +48,12 @@ jobs:
           bash -n scripts/hermes-smoke.sh
       - name: Exercise the POSIX worker and offline adapters
         run: python3 -B -m unittest discover -s tests -v
+      - name: Verify container isolation and timeout cleanup
+        run: |
+          context="$(mktemp -d)"
+          CGO_ENABLED=0 go build -trimpath -o "$context/fixture" ./tests/testdata/worker
+          docker build --network=none -t botarch-worker-fixture:local -f tests/testdata/worker/Dockerfile "$context"
+          python3 -B tests/container_smoke.py
       - name: Prepare a headless workspace test
         run: |
           npm install --prefix "$RUNNER_TEMP/browser" --no-fund --no-audit --ignore-scripts playwright-core@1.57.0

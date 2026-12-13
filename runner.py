@@ -198,7 +198,7 @@ class Worker:
                     pass
                 child.wait()
                 child.stdout.close()
-                if self.opts.mode == "container" and cid.is_file():
+                if self.opts.mode == "container" and child.returncode and cid.is_file():
                     # The Docker client can die on timeout while its container
                     # is still running. Only target this invocation's full ID.
                     value = cid.read_text(encoding="ascii").strip()
@@ -240,11 +240,11 @@ def main():
                                            "chat", "webhook", "manual", "planner", "a2a", "mcp", "container"], default="stdin")
     parser.add_argument("--tool", help="Configured MCP tool accepting {job: ...}")
     parser.add_argument("--image", help="Local Docker image with a JSON entrypoint")
-    parser.add_argument("--endpoint", help="Fixed webhook or Chat Completions URL")
+    parser.add_argument("--endpoint", help="Fixed webhook, A2A or Chat Completions URL")
     parser.add_argument("--model", help="Model name for chat mode")
     parser.add_argument("--allow-remote", action="store_true", help="Allow forwarding assigned jobs to this HTTPS endpoint")
     parser.add_argument("--report-blockers", action="store_true",
-                        help="Accept explicit botarch_blocker messages from delegated JSON or webhook specialists")
+                        help="Accept explicit botarch_blocker messages from delegated structured specialists")
     parser.add_argument("--timeout", type=float, default=60)
     parser.add_argument("--backoff", type=float, default=2)
     parser.add_argument("--once", action="store_true")
@@ -266,9 +266,9 @@ def main():
         parser.error(str(exc))
     if not (opts.bot > 0 and 0 < opts.timeout <= 3600 and 0 < opts.backoff <= 3600):
         parser.error("invalid bot ID, timeout or backoff")
-    if opts.report_blockers and opts.mode not in ("json", "webhook","mcp","a2a","container"):
+    if opts.report_blockers and opts.mode not in ("json", "webhook", "mcp", "a2a", "container"):
         parser.error("--report-blockers requires a structured specialist")
-    if (opts.mode == "mcp") != bool(opts.tool) or (opts.tool and not re.fullmatch(r"[\w.-]{1,128}",opts.tool)):
+    if (opts.mode == "mcp") != bool(opts.tool) or (opts.tool and not re.fullmatch(r"[\w.-]{1,128}", opts.tool)):
         parser.error("provide a fixed --tool only in MCP mode")
     if (opts.mode == "container") != bool(opts.image) or (opts.image and not valid_image(opts.image)):
         parser.error("provide a local --image only in container mode")
