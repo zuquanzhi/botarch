@@ -1,8 +1,8 @@
 # Run a persistent workspace and connect bots
 
-[Overview](../README.md) · [Coordination](coordination.md) · [HTTP API](api.md)
+[Overview](../README.md) · [Coordination](coordination.md) · [HTTP API](api.md) · [Message relays](channels.md) · [Recovery](operations.md)
 
-For a disposable trial, run `bash scripts/demo.sh --workspace`. This guide keeps the database and worker identities between runs. It assumes Bash, Go 1.22+, Python 3.11+ on a POSIX host, and a dedicated PostgreSQL 16 database. Run commands from the repository root.
+For a disposable project review, run `bash scripts/demo.sh --workspace .`. The steps below keep the database and worker identities between runs. They assume Bash, Go 1.22+, Python 3.11+ on a POSIX host, and a dedicated PostgreSQL 16 database. Run commands from the repository root.
 
 ## 1. Start the API
 
@@ -32,14 +32,20 @@ The browser requires your admin token. Read it in a private terminal with `cat .
 
 ## 2. Initialize and start a team
 
-In a second terminal, register the four synthetic workers from [examples/team.toml](../examples/team.toml). The service must be running in auth mode.
+In a second terminal, register the four scripted workers from [examples/team.toml](../examples/team.toml). For the five-worker project review use [these instructions](#review-a-local-project) instead. The service must be running in auth mode.
 
 ```bash
+python3 team.py catalog
+python3 team.py validate examples/team.toml
 BOTARCH_ADMIN_TOKEN="$(cat .botarch/admin)" python3 team.py init examples/team.toml
 python3 team.py run examples/team.toml
 ```
 
-`init` creates a private `.botarch/NAME.bot.json` for each worker. Repeating it checks existing identities with `GET /v1/me` and registers missing members. An unexpected origin, ID, name or capability list stops initialization. Use the same `--state PATH` on both commands if storing identities elsewhere. On POSIX, files must be owned by the current user with no group or other permissions.
+`catalog` lists nine supervised modes. `validate` parses the file, checks local executable paths, remote opt-ins and configuration fields, and reports which workers receive files or may send messages. Both support `--json` and work without credentials, service access or process startup. Validation cannot establish endpoint availability, image contents or model behavior.
+
+Define shared connection settings under `[adapters.NAME]` and reference them as `adapter = "NAME"` on multiple bots. Each bot keeps its own name, capabilities, optional `cost_units` and private identity. Put all other settings in the named table. The [review team](../examples/review.toml) shares an executable across two auditors. No plugin code is imported and no dependency is installed by the configuration loader. Review both the TOML and the referenced programs before using a third-party team file.
+
+`init` creates a private `.botarch/NAME.bot.json` for each worker. Repeating it checks existing identities with `GET /v1/me` and registers missing members. An unexpected origin, ID, name, capability list or explicitly configured cost stops initialization. Use the same `--state PATH` on both commands if storing identities elsewhere. On POSIX, files must be owned by the current user with no group or other permissions.
 
 `run` checks all identities, starts a separate polling process for each bot and restarts a crashed worker after five seconds. It does not need an admin token. Ctrl+C stops the team. Existing leases may expire. Restart the same command to continue.
 
@@ -73,8 +79,57 @@ The example team uses fixed responses. At the writing proposal, type `approve` o
 | Add one manual step | `python3 botarch.py item GOAL_ID research "Review the local sample"` |
 | Recover an exhausted item after checking its effects | `python3 botarch.py retry ITEM_ID ATTEMPT_ID "Confirmed no effect"` or `python3 botarch.py skip ITEM_ID ATTEMPT_ID "Already handled"` |
 | Permanently close a goal and cancel outstanding work | `python3 botarch.py close GOAL_ID` |
+| Summarize recent progress across goals | `python3 botarch.py overview` |
+| Queue a deduplicated request after the current round | `python3 botarch.py event GOAL_ID batch-001 "Check the next sample"` |
+| Schedule three daily reviews | `python3 botarch.py schedule GOAL_ID 2030-01-02T09:00:00Z "Review recent feedback" --every 86400 --times 3` |
+| Inspect or cancel reviews | `python3 botarch.py agenda GOAL_ID` or `python3 botarch.py unschedule GOAL_ID` |
+| Rate a result and optionally request a revision | `python3 botarch.py review ITEM_ID 3 "Include a reproduction" --report REPORT_ITEM_ID` |
+| Inspect routing, authorization changes or shared channels | `python3 botarch.py skills`, `python3 botarch.py audit` or `python3 botarch.py channels` |
 
 Replace uppercase IDs with the numbers from `goals`, `show` and `inbox`. Close is permanent. Run `unset BOTARCH_ADMIN_TOKEN` when finished.
+
+## Review a local project
+
+With the authenticated API running, start the five [local rule workers](../examples/review.toml) in their own terminal. Starting both example teams on the same server requires explicit coordinator selection for general goals.
+
+```bash
+python3 team.py validate examples/review.toml
+BOTARCH_ADMIN_TOKEN="$(cat .botarch/admin)" python3 team.py init examples/review.toml
+python3 team.py run examples/review.toml
+```
+
+In an owner terminal, replace `.` with a project directory. The inspector checks the first 256 KiB of `README.md` and a small set of filenames. Only nine booleans enter the goal. The team has no need to read the project's source, secrets or commit history.
+
+```bash
+export BOTARCH_ADMIN_TOKEN="$(cat .botarch/admin)"
+python3 examples/review.py . --submit
+python3 botarch.py chat GOAL_ID
+python3 examples/review.py --export GOAL_ID --out first-run.md
+```
+
+Replace `GOAL_ID` with the number from submission. Approve the proposed draft, wait for the report and press Enter. The writer attaches a text file. One authorized reviewer reads that version and checks its digest, both findings, checklist, feedback instructions and privacy reminder. Export repeats the checks against the current file. It rejects overwritten versions, failed checks and existing output paths. The browser's **Messages & memory** panel also offers ordinary downloads of the current file, including drafts awaiting review.
+
+After updating a project use `python3 examples/review.py . --follow GOAL_ID`. The original grant covers three automatic steps across the goal's lifetime, including two audits and one file check. Later rounds or rework may need additional approvals. A plain chat message cannot rescan a directory. To create a standalone draft without a server or independent review, use `python3 examples/review.py . --out first-run.md`.
+
+## Control costs and access
+
+Create a goal with `--criteria "One local draft"`, `--workers 3 4` and `--artifact-readers 4` to bind specialist work to selected IDs and let only bot 4 receive files attached to future completions. Use IDs from `python3 botarch.py bots`. `--target-at` accepts an RFC 3339 timestamp. `--adaptive` opts this goal into [measured routing](api.md#scheduling-and-recovery).
+
+Each registration defaults to zero cost. Use `--cost-units` on registration or specify `cost_units` in TOML. A priced attempt needs room in **both** the goal lifetime budget and the workspace daily limit. These are owner-defined estimates. A provider's actual charges and spending controls remain separate.
+
+| Action | Owner command |
+| --- | --- |
+| Read the workspace policy | `python3 botarch.py policy` |
+| Set the daily limit and replace the mandatory review list | `python3 botarch.py controls --daily-limit-units 20 --review publishing payments` |
+| Change one goal's limit | `python3 botarch.py budget GOAL_ID 10` |
+| Authorize a policy-held step after inspecting it | `python3 botarch.py authorize ITEM_ID` |
+| Configure a fixed charge per acquisition | `python3 botarch.py bot-settings BOT_ID --cost-units 2` |
+| Suspend one bot and invalidate its lease | `python3 botarch.py bot-settings BOT_ID --status offline` |
+| Permanently revoke a worker | `python3 botarch.py bot-settings BOT_ID --revoke` |
+| Invalidate all active leases and prevent new ones | `python3 botarch.py controls --stop` |
+| Allow new claims after checking for external effects | `python3 botarch.py controls --resume` |
+
+The web workspace offers the same controls and a combined inbox. Desktop alerts require explicit permission and an open tab. Dictation appears only with a compatible browser API and requires a locally available language pack. It fills a draft for you to review. See [private message relays](channels.md) to check selected goals from an existing trusted transport.
 
 ## Choose an adapter
 
@@ -84,6 +139,10 @@ The local runner pulls work from BotArch. It builds an executor input without th
 | --- | --- | --- |
 | `stdin` | Plain instruction on stdin for a specialist | UTF-8 text saved as `{"stdout":"…"}` |
 | `json` | Structured job on stdin | One JSON object on stdout |
+| `planner` | Local rule coordinator, only `coordinate` | Proposal based on goal, capabilities and current round |
+| `container` | JSON job to a local Docker image | JSON over stdout with an isolated working directory |
+| `mcp` | One configured stdio server and tool receiving `{"job":...}` | Structured content or one text part |
+| `a2a` | A2A 0.3 JSON-RPC request to a fixed endpoint | Data object or text from a message or completed task |
 | `webhook` | HTTP POST with the structured job | HTTP 200 with `{"result":{...}}` |
 | `chat` | Non-streaming Chat Completions request with a system message and the job as user JSON | Assistant text for a specialist or a JSON action as assistant text for a coordinator |
 | `hermes` | One-shot CLI via `chat --oneshot --quiet --query-file -` | Same handling as `stdin`. Only simulated CLI behavior is verified. |
@@ -111,9 +170,25 @@ A valid executable response is `{"finding":"The sample exits silently."}`. Coord
 
 ### Report a blocker
 
-For a JSON or webhook specialist on a coordinated goal, set `report_blockers = true` in its TOML entry or pass `--report-blockers` to the standalone runner. This reserves a single-field response, `{"botarch_blocker":"The sample is missing its target platform."}`. A webhook wraps it in `{"result":{"botarch_blocker":"The sample is missing its target platform."}}`.
+For a `json`, `webhook`, `container`, `mcp` or `a2a` specialist on a coordinated goal, set `report_blockers = true` in its TOML entry or pass `--report-blockers` to the standalone runner. This reserves a single-field response, `{"botarch_blocker":"The sample is missing its target platform."}`. A webhook wraps it in `{"result":{"botarch_blocker":"The sample is missing its target platform."}}`.
 
 The runner converts the message to an explicit [blocked outcome](coordination.md#when-a-specialist-cannot-finish). Only use this signal on delegated steps. Keep the message within 2,048 UTF-8 bytes. With the option omitted, existing JSON responses remain ordinary results.
+
+### Exchange messages and files
+
+The same structured specialist modes support two independent options. Use `collaborate = true` or `--collaborate` to interpret the following executor response. Without that switch the object stays ordinary result data.
+
+```json
+{
+  "result": {"summary": "Draft ready"},
+  "botarch_handoff": {
+    "artifacts": [{"title": "guide.md", "content": "# Start here\n"}],
+    "messages": [{"kind": "note", "client_id": "guide-12", "body": "Please verify the draft.", "to": [5]}]
+  }
+}
+```
+
+Either array may be omitted. A webhook adds its usual outer `result` wrapper. The runner submits these [completion attachments](api.md#messages-and-files) in the same transaction as the result. It cannot choose who reads a file. Use `read_artifacts = true` or `--read-artifacts` on an authorized recipient to retrieve exact versions for its current assignment. This can forward file contents to an HTTP adapter. Check the destination and the selected reader before enabling it. Without that option, eligible workers receive metadata only. Messages and memory supplied with a claim also reach executors as reference data. Plain-text adapters receive this context after their instruction.
 
 ### HTTP endpoints
 
@@ -142,6 +217,45 @@ Supply the second service's dedicated bearer via `BOTARCH_ADAPTER_FEEDBACK` when
 Loopback IP destinations are allowed by default. For an operator-approved remote endpoint use HTTPS and explicitly pass `--allow-remote` to both `team.py init` and `team.py run`, or to a standalone HTTP runner. Check each configured destination first. This grants permission to forward assignment content, including the bounded goal history on coordinator turns. The bridge rejects credentials embedded in URLs, query strings, fragments and redirects. It reads at most 65,536 bytes of response data and the final executor output must fit within 8,192 bytes.
 
 Webhooks receive `Idempotency-Key: botarch-GOAL_ID-ITEM_ID`. The value stays the same across attempts of one item. Scope it to one workspace at the receiver and deduplicate there. If the receiver lacks an idempotency mechanism, repeated delivery can repeat an external effect. See the [loopback adapter test](../tests/adapter_smoke.py).
+
+### MCP, A2A and containers
+
+The following TOML shows three optional adapters. Substitute a trusted executable, endpoint and prebuilt local image. The team launcher never installs an adapter. A source of work cannot select the tool, executable, URL or image.
+
+```toml
+[[bots]]
+name = "inspector"
+mode = "mcp"
+capabilities = ["inspect"]
+executable = "./my-tool-server"
+tool = "inspect"
+
+[[bots]]
+name = "partner"
+mode = "a2a"
+capabilities = ["review"]
+endpoint = "http://127.0.0.1:9003/a2a"
+
+[[bots]]
+name = "isolated-checker"
+mode = "container"
+capabilities = ["check"]
+image = "my-checker:local"
+```
+
+- **MCP client** starts a local stdio server for one job, negotiates protocol `2025-06-18`, checks up to eight pages of listed tools and calls the configured name with `{"job":...}`. The server returns a JSON object in `structuredContent` or one text part. The executable runs with the local OS user's permissions.
+- **A2A client** sends `message/send` with a data part via JSON-RPC to a configured A2A 0.3 endpoint. It accepts a direct agent message or polls the same task ID using `tasks/get` while submitted or working. A final task must be completed. Supported outputs are a single data object or text parts. Interactive input requests, streaming, file downloads, dynamic discovery and remote cancellation are outside this adapter. A local timeout cannot prove that a remote task stopped.
+- **Container** requires access to a local Docker daemon and an already installed image. The runner uses `--pull=never`, no external network, no host mounts, a read-only root, a 16 MiB temporary filesystem, UID and GID 65534, dropped capabilities, no new privileges, 32 processes, 256 MiB memory and one CPU. Its entry point reads JSON on stdin. On timeout the runner attempts to stop the exact container ID. The [CI fixture](../tests/container_smoke.py) exercises this with a [static binary](../tests/testdata/worker). Only run trusted images. Docker daemon access itself is privileged.
+
+### Expose selected goals to an MCP client
+
+Run [botarch_mcp.py](../botarch_mcp.py) as a local stdio server for a trusted desktop client. The process uses an owner credential and enforces the explicit goal list in the bridge. The client can see summaries, recent activity, the latest report, plan and inbox proposals for the named goals. Confirm the client is allowed to receive these contents before connecting.
+
+```bash
+BOTARCH_ADMIN_TOKEN="$(cat .botarch/admin)" python3 -B botarch_mcp.py --goal 12 --goal 15
+```
+
+The three read tools are `botarch_goals`, `botarch_progress` and `botarch_inbox`. Only the additional `--allow-events` switch enables `botarch_event` with `goal_id`, `event_key` and `message`. It can trigger previously authorized work. This interface offers no approval, lease or arbitrary HTTP tool. The [protocol checks](../tests/protocol_smoke.py) use local fixtures.
 
 ### Standalone and manual workers
 
