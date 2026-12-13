@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -26,6 +27,20 @@ func TestValidation(t *testing.T) {
 		}
 	}
 }
+func TestCancelledRequest(t *testing.T) {
+	db := testDB(t)
+	api := service{db: db, admin: "fixture"}.routes()
+	ctx, cancel := context.WithCancel(context.Background())
+	r := httptest.NewRequest("GET", "/v1/goals", nil).WithContext(ctx)
+	r.Header.Set("Authorization", "Bearer fixture")
+	w := httptest.NewRecorder()
+	cancel()
+	api.ServeHTTP(w, r)
+	if w.Code != http.StatusRequestTimeout || w.Body.Len() != 0 {
+		t.Fatalf("cancelled request returned %d with %d response bytes", w.Code, w.Body.Len())
+	}
+}
+
 func testDatabaseURL(t *testing.T) string {
 	t.Helper()
 	dsn := os.Getenv("BOTARCH_TEST_DATABASE_URL")

@@ -183,6 +183,8 @@ func failure(w http.ResponseWriter, e error) bool {
 		respond(w, problem.code, map[string]string{"error": problem.message})
 	} else if errors.Is(e, sql.ErrNoRows) {
 		respond(w, 404, map[string]string{"error": "resource missing"})
+	} else if errors.Is(e, context.Canceled) {
+		w.WriteHeader(http.StatusRequestTimeout)
 	} else {
 		log.Printf("database operation failed: %T", e)
 		respond(w, 500, map[string]string{"error": "database operation failed"})
