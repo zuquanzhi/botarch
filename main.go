@@ -73,6 +73,11 @@ func respond(w http.ResponseWriter, status int, v any) {
 func bad(w http.ResponseWriter) { respond(w, 400, map[string]string{"error": "invalid request"}) }
 func (s service) routes() http.Handler {
 	m := http.NewServeMux()
+	m.HandleFunc("GET /v1/policy", s.list("SELECT to_jsonb(p)-'id' FROM current_policy p"))
+	m.HandleFunc("PATCH /v1/policy", s.editPolicy)
+	m.HandleFunc("GET /v1/audit", s.list("SELECT coalesce(jsonb_agg(to_jsonb(log) ORDER BY id DESC),'[]'::jsonb) FROM (SELECT * FROM audit_events ORDER BY id DESC LIMIT 200) log"))
+	m.HandleFunc("PATCH /v1/bots/{id}", s.editBot)
+	m.HandleFunc("POST /v1/items/{id}/authorize", s.authorizeItem)
 	m.HandleFunc("GET /v1/me", s.me)
 	m.HandleFunc("POST /v1/goals", s.createGoal)
 	m.HandleFunc("GET /v1/goals", s.list(goalsSQL))
@@ -85,7 +90,7 @@ func (s service) routes() http.Handler {
 	m.HandleFunc("POST /v1/items/{id}/updates", s.updateItem)
 	m.HandleFunc("POST /v1/bots", func(w http.ResponseWriter, r *http.Request) {
 		var b Bot
-		if !decode(r, w, &b) || strings.TrimSpace(b.Name) == "" || len(b.Capabilities) == 0 || (b.Status != "ready" && b.Status != "offline") {
+		if !decode(r, w, &b) || b.CostUnits < 0 || strings.TrimSpace(b.Name) == "" || len(b.Capabilities) == 0 || (b.Status != "ready" && b.Status != "offline") {
 			bad(w)
 			return
 		}

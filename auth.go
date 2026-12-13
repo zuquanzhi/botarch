@@ -65,8 +65,8 @@ func (s service) me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var bot Bot
-	err := s.db.QueryRowContext(r.Context(), "SELECT name,capabilities,status FROM bots WHERE id=$1", id).
-		Scan(&bot.Name, &bot.Capabilities, &bot.Status)
+	err := s.db.QueryRowContext(r.Context(), "SELECT name,capabilities,status,cost_units FROM bots WHERE id=$1", id).
+		Scan(&bot.Name, &bot.Capabilities, &bot.Status, &bot.CostUnits)
 	if !failure(w, err) {
 		respond(w, http.StatusOK, struct {
 			ID int64 `json:"id"`
@@ -96,7 +96,7 @@ func (s service) register(w http.ResponseWriter, r *http.Request, b Bot) {
 		digest = h[:]
 	}
 	var id int64
-	e := s.db.QueryRowContext(r.Context(), "INSERT INTO bots(name,capabilities,status,credential_hash) VALUES($1,$2,$3,$4) RETURNING id", b.Name, b.Capabilities, b.Status, digest).Scan(&id)
+	e := s.db.QueryRowContext(r.Context(), "INSERT INTO bots(name,capabilities,status,credential_hash,cost_units) VALUES($1,$2,$3,$4,$5) RETURNING id", b.Name, b.Capabilities, b.Status, digest, b.CostUnits).Scan(&id)
 	if failure(w, e) {
 		return
 	}

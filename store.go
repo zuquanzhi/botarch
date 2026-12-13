@@ -31,6 +31,9 @@ var standby string
 //go:embed migrations/007.sql
 var blockers string
 
+//go:embed migrations/008.sql
+var safeguards string
+
 func migrate(ctx context.Context, db *sql.DB) error {
 	tx, e := db.BeginTx(ctx, nil)
 	if e != nil {
@@ -45,7 +48,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if e != nil {
 		return e
 	}
-	for i, statement := range []string{initial, credentials, capacityIndex, coordination, presence, standby, blockers} {
+	for i, statement := range []string{initial, credentials, capacityIndex, coordination, presence, standby, blockers, safeguards} {
 		var applied bool
 		e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM botarch_versions WHERE version=$1)", i+1).Scan(&applied)
 		if e != nil {
@@ -77,11 +80,16 @@ type Goal struct {
 	BackupCoordinatorID *int64         `json:"backup_coordinator_id"`
 	AutoCapabilities    pq.StringArray `json:"auto_capabilities"`
 	AutoLimit           int            `json:"auto_limit"`
+	BudgetUnits         int64          `json:"budget_units"`
+	WorkerIDs           pq.Int64Array  `json:"worker_ids"`
+	TargetAt            *time.Time     `json:"target_at"`
+	Adaptive            bool           `json:"adaptive"`
 }
 type Bot struct {
 	Name         string         `json:"name"`
 	Capabilities pq.StringArray `json:"capabilities"`
 	Status       string         `json:"status"`
+	CostUnits    int32          `json:"cost_units,omitempty"`
 }
 type Work struct {
 	Capability  string `json:"capability"`
@@ -118,21 +126,16 @@ func (s service) withBotLock(ctx context.Context, id int64, fn func(*sql.Tx) err
 }
 
 const claimSQL = `WITH candidate AS (
- SELECT i.id FROM items i JOIN goals g ON g.id=i.goal_id JOIN bots b ON b.id=$1
- WHERE b.status='ready' AND g.status='active' AND i.capability=ANY(b.capabilities)
- AND (i.kind='work' OR g.coordinator_id=b.id OR (
-        g.backup_coordinator_id=b.id AND
-        (i.state='leased' OR i.created_at<=statement_timestamp()-interval '2 minutes')))
- AND NOT EXISTS (SELECT FROM items WHERE bot_id=$1 AND state='leased' AND expires_at>statement_timestamp())
- AND (i.state='queued' OR (i.state='leased' AND i.expires_at<=clock_timestamp()))
- AND (i.max_attempts IS NULL OR (SELECT count(*) FROM attempts a WHERE a.item_id=i.id)<i.max_attempts)
- ORDER BY g.priority DESC,i.id FOR SHARE OF g SKIP LOCKED FOR UPDATE OF i SKIP LOCKED LIMIT 1
+ SELECT i.id,e.cost_units FROM items i JOIN goals g ON g.id=i.goal_id
+ JOIN eligible_workers e ON e.item_id=i.id AND e.bot_id=$1
+ WHERE NOT e.busy AND e.hold IS NULL
+ ORDER BY g.priority DESC,g.target_at NULLS LAST,i.id FOR SHARE OF g SKIP LOCKED FOR UPDATE OF i SKIP LOCKED LIMIT 1
 ), claimed AS (
  UPDATE items i SET state='leased',bot_id=$1,token=gen_random_uuid(),
  expires_at=clock_timestamp()+$2::bigint*interval '1 millisecond'
- FROM candidate c WHERE i.id=c.id RETURNING i.*
+ FROM candidate c WHERE i.id=c.id RETURNING i.*,c.cost_units
 ), logged AS (
- INSERT INTO attempts(item_id,bot_id,expires_at) SELECT id,bot_id,expires_at FROM claimed RETURNING id
+ INSERT INTO attempts(item_id,bot_id,expires_at,cost_units) SELECT id,bot_id,expires_at,cost_units FROM claimed RETURNING id
 ) SELECT c.goal_id,c.kind,jsonb_build_object('id',c.id,'goal_id',c.goal_id,'capability',c.capability,
  'instruction',c.instruction,'kind',c.kind,'source_item_id',c.source_item_id,'reason',c.reason,
  'attempt_id',a.id,'lease_token',c.token,'expires_at',c.expires_at) FROM claimed c CROSS JOIN logged a`
@@ -149,6 +152,7 @@ const completeSQL = `WITH current AS MATERIALIZED (
  WHERE a.item_id=done.id AND a.bot_id=done.bot_id AND a.expires_at=done.expires_at RETURNING done.kind`
 
 const progressSQL = `SELECT to_jsonb(g)||jsonb_build_object('total',count(i.id),
+ 'spent_units',coalesce((SELECT used FROM goal_spend WHERE goal_id=g.id),0),
  'completed',count(i.id) FILTER(WHERE i.state='completed'),
  'blocked',count(i.id) FILTER(WHERE i.state='blocked'),
  'work_completed',count(i.id) FILTER(WHERE i.state='completed' AND i.kind='work'),

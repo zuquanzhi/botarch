@@ -10,7 +10,7 @@ import (
 
 const botsSQL = `SELECT coalesce(jsonb_agg(jsonb_build_object(
     'id',b.id,'name',b.name,'status',b.status,'capabilities',b.capabilities,
-    'authenticated',b.credential_hash IS NOT NULL,
+    'authenticated',b.credential_hash IS NOT NULL,'cost_units',b.cost_units,'revoked_at',b.revoked_at,
     'last_poll_at',b.last_poll_at,
     'recent',coalesce(b.last_poll_at>=statement_timestamp()-interval '2 minutes',false),
     'busy',EXISTS(SELECT FROM items i WHERE i.bot_id=b.id AND i.state='leased' AND i.expires_at>statement_timestamp()))
@@ -18,6 +18,7 @@ const botsSQL = `SELECT coalesce(jsonb_agg(jsonb_build_object(
 
 const goalsSQL = `SELECT coalesce(jsonb_agg(to_jsonb(summary) ORDER BY priority DESC,id),'[]'::jsonb)
 FROM (SELECT g.id,g.title,g.kind,g.priority,g.status,g.coordinator_id,g.backup_coordinator_id,g.auto_limit,g.auto_used,
+    g.budget_units,g.worker_ids,g.adaptive,g.target_at,coalesce((SELECT used FROM goal_spend WHERE goal_id=g.id),0) AS spent_units,
     count(i.id) FILTER(WHERE i.kind='work' AND i.state='completed') AS work_completed,
     count(i.id) FILTER(WHERE i.state='blocked') AS blocked,
     count(i.id) FILTER(WHERE i.state IN ('queued','leased')) AS unfinished,
@@ -34,18 +35,19 @@ const inboxSQL = `WITH available AS (
         candidates.count,candidates.active
     FROM items i JOIN goals g ON g.id=i.goal_id
     CROSS JOIN LATERAL (
-        SELECT count(*) AS count,bool_or(
-            coalesce(b.last_poll_at>=statement_timestamp()-interval '2 minutes',false)
-            OR EXISTS(SELECT FROM items live WHERE live.bot_id=b.id AND live.state='leased'
-                AND live.expires_at>statement_timestamp())
-        ) AS active FROM bots b
-        WHERE b.status='ready' AND i.capability=ANY(b.capabilities)
-          AND (i.kind='work' OR b.id=g.coordinator_id OR b.id=g.backup_coordinator_id)
-          AND (NOT $1 OR b.credential_hash IS NOT NULL)
+        SELECT count(*) AS count,bool_or(e.hold IS NOT NULL OR
+            coalesce(e.last_poll_at>=statement_timestamp()-interval '2 minutes',false)
+            OR e.busy) AS active FROM eligible_workers e
+        WHERE e.item_id=i.id AND (NOT $1 OR e.authenticated)
     ) candidates
     WHERE g.status='active' AND (i.state='queued' OR (i.state='leased' AND i.expires_at<=statement_timestamp()))
         AND (i.max_attempts IS NULL OR i.max_attempts>(SELECT count(*) FROM attempts WHERE item_id=i.id))
 ) SELECT jsonb_build_object(
+    'holds',coalesce((SELECT jsonb_agg(to_jsonb(held) ORDER BY held.item_id) FROM (
+        SELECT g.id AS goal_id,g.title,i.id AS item_id,i.capability,i.instruction,min(e.hold) AS reason
+        FROM eligible_workers e JOIN items i ON i.id=e.item_id JOIN goals g ON g.id=i.goal_id
+        WHERE NOT $1 OR e.authenticated GROUP BY g.id,i.id HAVING bool_and(e.hold IS NOT NULL)
+    ) held),'[]'::jsonb),
     'decisions',coalesce((SELECT jsonb_agg(to_jsonb(d)||jsonb_build_object(
         'goal_id',g.id,'title',g.title,'goal_status',g.status,'proposal',i.result) ORDER BY d.id)
         FROM decisions d JOIN items i ON i.id=d.item_id JOIN goals g ON g.id=i.goal_id
@@ -114,8 +116,8 @@ func (s service) recoverItem(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		if g.Status != "active" || !g.Coordinator.Valid {
-			return requestError{409, "active coordinated goal required"}
+		if g.Status != "active" {
+			return requestError{409, "active goal required"}
 		}
 		var current int64
 		err = tx.QueryRowContext(ctx, `SELECT id FROM items WHERE id=$1 AND state='leased' AND expires_at<=clock_timestamp()
@@ -137,6 +139,9 @@ func (s service) recoverItem(w http.ResponseWriter, r *http.Request) {
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE items SET state='cancelled',token=NULL,expires_at=NULL WHERE id=$1`, id); err != nil {
 			return err
+		}
+		if !g.Coordinator.Valid {
+			return nil
 		}
 		return queueTurn(ctx, tx, goalID, id, in.Message, "User skipped an exhausted item")
 	})

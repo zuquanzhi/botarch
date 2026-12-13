@@ -56,7 +56,8 @@ const briefSQL = `SELECT $2::jsonb || jsonb_build_object('context',jsonb_build_o
     'auto_capabilities',g.auto_capabilities,'auto_remaining',g.auto_limit-g.auto_used,
     'capabilities',coalesce((SELECT jsonb_agg(DISTINCT cap ORDER BY cap)
         FROM bots b CROSS JOIN LATERAL unnest(b.capabilities) cap
-        WHERE b.status='ready' AND cap<>'coordinate' AND (NOT $3 OR b.credential_hash IS NOT NULL)),'[]'::jsonb),
+        WHERE b.status='ready' AND cap<>'coordinate' AND (cardinality(g.worker_ids)=0 OR b.id=ANY(g.worker_ids))
+        AND (NOT $3 OR b.credential_hash IS NOT NULL)),'[]'::jsonb),
     'history',coalesce((SELECT jsonb_agg(to_jsonb(entry) ORDER BY entry.id) FROM (
         SELECT i.id,i.source_item_id,i.kind,i.capability,i.instruction,i.reason,i.state,i.result,
             d.status AS decision,d.message AS reply,
@@ -70,6 +71,9 @@ const briefSQL = `SELECT $2::jsonb || jsonb_build_object('context',jsonb_build_o
 func (s service) claim(ctx context.Context, botID int64) (json.RawMessage, error) {
 	var job json.RawMessage
 	err := s.withBotLock(ctx, botID, func(tx *sql.Tx) error {
+		if err := lockPolicy(ctx, tx, botID); err != nil {
+			return err
+		}
 		// A 204 is a successful poll. Commit this throttled observation even
 		// when idle. It is advisory and never gates a grant or extension.
 		if _, err := tx.ExecContext(ctx, `UPDATE bots SET last_poll_at=statement_timestamp()
@@ -101,8 +105,8 @@ func queueTurn(ctx context.Context, tx *sql.Tx, goalID int64, source any, instru
 }
 
 func delegate(ctx context.Context, tx *sql.Tx, goalID, source int64, p proposal, attempts int) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO items(goal_id,source_item_id,capability,instruction,reason,max_attempts)
-        VALUES($1,$2,$3,$4,$5,$6)`, goalID, source, p.Capability, p.Instruction, p.Reason, attempts)
+	_, err := tx.ExecContext(ctx, `INSERT INTO items(goal_id,source_item_id,capability,instruction,reason,max_attempts,approved)
+        VALUES($1,$2,$3,$4,$5,$6,$7)`, goalID, source, p.Capability, p.Instruction, p.Reason, attempts, attempts == 1)
 	return err
 }
 
@@ -126,6 +130,15 @@ func applyProposal(ctx context.Context, tx *sql.Tx, g goalState, itemID int64, p
 		return nil // The goal remains active until explicitly closed.
 	case "delegate":
 		kind, reason = "approval", p.reviewReason(g)
+		if reason == "" {
+			var guarded bool
+			if err := tx.QueryRowContext(ctx, "SELECT $1=ANY(review_capabilities) FROM workspace_policy", p.Capability).Scan(&guarded); err != nil {
+				return err
+			}
+			if guarded {
+				reason = "Approval required by workspace policy"
+			}
+		}
 		if reason == "" {
 			if _, err := tx.ExecContext(ctx, "UPDATE goals SET auto_used=auto_used+1 WHERE id=$1", g.ID); err != nil {
 				return err

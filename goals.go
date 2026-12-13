@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/lib/pq"
 )
@@ -34,7 +35,7 @@ func validText(value string, limit int) bool {
 
 func (s service) createGoal(w http.ResponseWriter, r *http.Request) {
 	var g Goal
-	if !decode(r, w, &g) || (g.Kind != "work" && g.Kind != "life") || !validText(g.Title, 65536) ||
+	if !decode(r, w, &g) || !validLimit(g.BudgetUnits) || len(g.WorkerIDs) > 128 || (g.Kind != "work" && g.Kind != "life") || !validText(g.Title, 65536) ||
 		len(g.Constraints) > 4096 || strings.ContainsRune(g.Constraints, 0) || g.AutoLimit < 0 || g.AutoLimit > 100 ||
 		(g.CoordinatorID == nil && (g.AutoLimit != 0 || len(g.AutoCapabilities) > 0)) ||
 		(g.BackupCoordinatorID != nil && (g.CoordinatorID == nil || *g.BackupCoordinatorID <= 0 || *g.BackupCoordinatorID == *g.CoordinatorID)) ||
@@ -55,6 +56,15 @@ func (s service) createGoal(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var id int64
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
+		if len(g.WorkerIDs) > 0 {
+			var n int
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM bots WHERE id=ANY($1) AND status='ready' AND (NOT $2 OR credential_hash IS NOT NULL)`, g.WorkerIDs, s.admin != "").Scan(&n); err != nil {
+				return err
+			}
+			if n != len(g.WorkerIDs) {
+				return requestError{409, "expected distinct ready specialist IDs"}
+			}
+		}
 		for _, id := range []*int64{g.CoordinatorID, g.BackupCoordinatorID} {
 			if id == nil {
 				continue
@@ -70,9 +80,9 @@ func (s service) createGoal(w http.ResponseWriter, r *http.Request) {
 				return requestError{409, "coordinator must be a ready bot with the coordinate capability"}
 			}
 		}
-		err := tx.QueryRowContext(ctx, `INSERT INTO goals(kind,title,priority,constraints,coordinator_id,auto_capabilities,auto_limit,backup_coordinator_id)
-            VALUES($1,$2,$3,$4,$5,coalesce($6::text[],'{}'),$7,$8) RETURNING id`,
-			g.Kind, g.Title, g.Priority, g.Constraints, g.CoordinatorID, g.AutoCapabilities, g.AutoLimit, g.BackupCoordinatorID).Scan(&id)
+		err := tx.QueryRowContext(ctx, `INSERT INTO goals(kind,title,priority,constraints,coordinator_id,auto_capabilities,auto_limit,backup_coordinator_id,budget_units,worker_ids,target_at,adaptive)
+            VALUES($1,$2,$3,$4,$5,coalesce($6::text[],'{}'),$7,$8,$9,coalesce($10::bigint[],'{}'),$11,$12) RETURNING id`,
+			g.Kind, g.Title, g.Priority, g.Constraints, g.CoordinatorID, g.AutoCapabilities, g.AutoLimit, g.BackupCoordinatorID, g.BudgetUnits, g.WorkerIDs, g.TargetAt, g.Adaptive).Scan(&id)
 		if err != nil || g.CoordinatorID == nil {
 			return err
 		}
@@ -120,13 +130,23 @@ func (s service) editGoal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var change struct {
-		Status   string `json:"status"`
-		Priority *int32 `json:"priority"`
+		Status   string  `json:"status"`
+		Priority *int32  `json:"priority"`
+		Budget   *int64  `json:"budget_units"`
+		Adaptive *bool   `json:"adaptive"`
+		Target   *string `json:"target_at"`
 	}
-	if !decode(r, w, &change) || (change.Status == "" && change.Priority == nil) ||
+	if !decode(r, w, &change) || (change.Status == "" && change.Priority == nil && change.Budget == nil && change.Adaptive == nil && change.Target == nil) ||
+		(change.Budget != nil && !validLimit(*change.Budget)) ||
 		(change.Status != "" && change.Status != "active" && change.Status != "paused" && change.Status != "closed") {
 		bad(w)
 		return
+	}
+	if change.Target != nil && *change.Target != "" {
+		if _, err := time.Parse(time.RFC3339, *change.Target); err != nil {
+			bad(w)
+			return
+		}
 	}
 	ctx := r.Context()
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
@@ -135,13 +155,18 @@ func (s service) editGoal(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if g.Status == "closed" {
-			if change.Status == "closed" && change.Priority == nil {
+			if change.Status == "closed" && change.Priority == nil && change.Budget == nil && change.Adaptive == nil && change.Target == nil {
 				return nil
 			}
 			return requestError{409, "goal is closed"}
 		}
+		if err := audit(ctx, tx, "goal.settings", id, change); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `UPDATE goals SET status=coalesce(nullif($2,''),status),
-            priority=coalesce($3,priority) WHERE id=$1`, id, change.Status, change.Priority)
+            priority=coalesce($3,priority),budget_units=coalesce($4,budget_units),adaptive=coalesce($5,adaptive),
+            target_at=CASE WHEN $6::text IS NULL THEN target_at ELSE nullif($6,'')::timestamptz END WHERE id=$1`,
+			id, change.Status, change.Priority, change.Budget, change.Adaptive, change.Target)
 		if err != nil || change.Status != "closed" {
 			return err
 		}
