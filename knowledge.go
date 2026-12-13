@@ -53,6 +53,15 @@ func saveVersion(ctx context.Context, tx *sql.Tx, id int64, version int, content
 	return audit(ctx, tx, "knowledge.version", id, map[string]any{"version": version, "revoked": revoke, "visible_to": visible, "shared_goals": goals})
 }
 
+func insertPublication(ctx context.Context, tx *sql.Tx, goalID int64, bot any, in publication) (int64, error) {
+	var noteID int64
+	if err := tx.QueryRowContext(ctx, `INSERT INTO knowledge(goal_id,kind,title,source,source_item_id,source_bot_id)
+        VALUES($1,$2,$3,$4,$5,$6) RETURNING id`, goalID, in.Kind, in.Title, in.Source, in.SourceItem, bot).Scan(&noteID); err != nil {
+		return 0, err
+	}
+	return noteID, saveVersion(ctx, tx, noteID, 1, in.Content, in.Visible, in.Shared, false)
+}
+
 func (s service) createNote(worker bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, ok := pathID(w, r)
@@ -94,11 +103,9 @@ func (s service) createNote(worker bool) http.HandlerFunc {
 			if !valid {
 				return requestError{409, "expected a source in this open goal"}
 			}
-			if err := tx.QueryRowContext(ctx, `INSERT INTO knowledge(goal_id,kind,title,source,source_item_id,source_bot_id)
-        VALUES($1,$2,$3,$4,$5,$6) RETURNING id`, goalID, in.Kind, in.Title, in.Source, in.SourceItem, bot).Scan(&noteID); err != nil {
-				return err
-			}
-			return saveVersion(ctx, tx, noteID, 1, in.Content, in.Visible, in.Shared, false)
+			var err error
+			noteID, err = insertPublication(ctx, tx, goalID, bot, in)
+			return err
 		})
 		if !failure(w, err) {
 			respond(w, 201, map[string]int64{"id": noteID, "version": 1})

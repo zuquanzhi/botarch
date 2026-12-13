@@ -98,7 +98,7 @@ function context(goal, bots, send) {
   const backup = bots.find(bot => bot.id === goal.backup_coordinator_id);
   const priority = el("div", "row", String(goal.priority));
   if (goal.status !== "closed") {
-    const edit = button("priority", () => editPriority(goal, send), "plain edit", "edit");
+    const edit = button("priority", () => editPriority(goal, bots, send), "plain edit", "edit");
     edit.setAttribute("aria-label", t("priority"));
     edit.replaceChildren(icon("edit"));
     priority.append(edit);
@@ -121,6 +121,8 @@ function context(goal, bots, send) {
     panel.append(el("h4", "", t("constraints")), el("p", "pre", goal.constraints));
   }
   if (goal.target_at) facts.append(el("dt", "", t("target")), el("dd", "", date(goal.target_at)));
+  if (goal.artifact_readers.length) panel.append(el("h4", "", t("futureReaders")),
+    el("p", "", bots.filter(b => goal.artifact_readers.includes(b.id)).map(b => b.name + " #" + b.id).join(", ")));
   if (goal.budget_units || goal.spent_units) facts.append(el("dt", "", t("units")),
     el("dd", "", goal.spent_units + " / " + goal.budget_units));
   if (goal.success_criteria) panel.append(el("h4", "", t("criteria")), el("p", "pre", goal.success_criteria));

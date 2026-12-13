@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,14 +19,15 @@ type goalState struct {
 	Status      string
 	Coordinator sql.NullInt64
 	Backup      sql.NullInt64
+	Readers     pq.Int64Array
 	Auto        pq.StringArray
 	Used, Limit int
 }
 
 func lockGoal(ctx context.Context, tx *sql.Tx, id int64) (goalState, error) {
 	var g goalState
-	err := tx.QueryRowContext(ctx, `SELECT id,status,coordinator_id,backup_coordinator_id,auto_capabilities,auto_used,auto_limit
-        FROM goals WHERE id=$1 FOR UPDATE`, id).Scan(&g.ID, &g.Status, &g.Coordinator, &g.Backup, &g.Auto, &g.Used, &g.Limit)
+	err := tx.QueryRowContext(ctx, `SELECT id,status,coordinator_id,backup_coordinator_id,auto_capabilities,auto_used,auto_limit,artifact_readers
+        FROM goals WHERE id=$1 FOR UPDATE`, id).Scan(&g.ID, &g.Status, &g.Coordinator, &g.Backup, &g.Auto, &g.Used, &g.Limit, &g.Readers)
 	return g, err
 }
 
@@ -42,6 +44,12 @@ func (s service) createGoal(w http.ResponseWriter, r *http.Request) {
 		(g.CoordinatorID != nil && (*g.CoordinatorID <= 0 || len(g.Title) > 4096)) {
 		bad(w)
 		return
+	}
+	for i, bot := range g.ArtifactReaders {
+		if !slices.Contains(g.WorkerIDs, bot) || slices.Contains(g.ArtifactReaders[:i], bot) {
+			bad(w)
+			return
+		}
 	}
 	for _, capability := range g.AutoCapabilities {
 		if !validText(capability, 128) || capability == "coordinate" {
@@ -80,9 +88,9 @@ func (s service) createGoal(w http.ResponseWriter, r *http.Request) {
 				return requestError{409, "coordinator must be a ready bot with the coordinate capability"}
 			}
 		}
-		err := tx.QueryRowContext(ctx, `INSERT INTO goals(kind,title,priority,constraints,coordinator_id,auto_capabilities,auto_limit,backup_coordinator_id,budget_units,worker_ids,target_at,adaptive,success_criteria)
-            VALUES($1,$2,$3,$4,$5,coalesce($6::text[],'{}'),$7,$8,$9,coalesce($10::bigint[],'{}'),$11,$12,$13) RETURNING id`,
-			g.Kind, g.Title, g.Priority, g.Constraints, g.CoordinatorID, g.AutoCapabilities, g.AutoLimit, g.BackupCoordinatorID, g.BudgetUnits, g.WorkerIDs, g.TargetAt, g.Adaptive, g.SuccessCriteria).Scan(&id)
+		err := tx.QueryRowContext(ctx, `INSERT INTO goals(kind,title,priority,constraints,coordinator_id,auto_capabilities,auto_limit,backup_coordinator_id,budget_units,worker_ids,target_at,adaptive,success_criteria,artifact_readers)
+            VALUES($1,$2,$3,$4,$5,coalesce($6::text[],'{}'),$7,$8,$9,coalesce($10::bigint[],'{}'),$11,$12,$13,coalesce($14::bigint[],'{}')) RETURNING id`,
+			g.Kind, g.Title, g.Priority, g.Constraints, g.CoordinatorID, g.AutoCapabilities, g.AutoLimit, g.BackupCoordinatorID, g.BudgetUnits, g.WorkerIDs, g.TargetAt, g.Adaptive, g.SuccessCriteria, g.ArtifactReaders).Scan(&id)
 		if err != nil || g.CoordinatorID == nil {
 			return err
 		}
@@ -130,13 +138,14 @@ func (s service) editGoal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var change struct {
-		Status   string  `json:"status"`
-		Priority *int32  `json:"priority"`
-		Budget   *int64  `json:"budget_units"`
-		Adaptive *bool   `json:"adaptive"`
-		Target   *string `json:"target_at"`
+		Status   string         `json:"status"`
+		Priority *int32         `json:"priority"`
+		Budget   *int64         `json:"budget_units"`
+		Adaptive *bool          `json:"adaptive"`
+		Target   *string        `json:"target_at"`
+		Readers  *pq.Int64Array `json:"artifact_readers,omitempty"`
 	}
-	if !decode(r, w, &change) || (change.Status == "" && change.Priority == nil && change.Budget == nil && change.Adaptive == nil && change.Target == nil) ||
+	if !decode(r, w, &change) || (change.Status == "" && change.Priority == nil && change.Budget == nil && change.Adaptive == nil && change.Target == nil && change.Readers == nil) ||
 		(change.Budget != nil && !validLimit(*change.Budget)) ||
 		(change.Status != "" && change.Status != "active" && change.Status != "paused" && change.Status != "closed") {
 		bad(w)
@@ -162,18 +171,30 @@ func (s service) editGoal(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if g.Status == "closed" {
-			if change.Status == "closed" && change.Priority == nil && change.Budget == nil && change.Adaptive == nil && change.Target == nil {
+			if change.Status == "closed" && change.Priority == nil && change.Budget == nil && change.Adaptive == nil && change.Target == nil && change.Readers == nil {
 				return nil
 			}
 			return requestError{409, "goal is closed"}
+		}
+		if change.Readers != nil {
+			var valid bool
+			if err := tx.QueryRowContext(ctx, `SELECT $2::bigint[] <@ worker_ids AND cardinality($2)=(
+				SELECT count(*) FROM bots WHERE id=ANY($2) AND revoked_at IS NULL)
+				FROM goals WHERE id=$1`, id, change.Readers).Scan(&valid); err != nil {
+				return err
+			}
+			if !valid {
+				return requestError{409, "select artifact readers from the goal's allowed specialists"}
+			}
 		}
 		if err := audit(ctx, tx, "goal.settings", id, change); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE goals SET status=coalesce(nullif($2,''),status),
             priority=coalesce($3,priority),budget_units=coalesce($4,budget_units),adaptive=coalesce($5,adaptive),
-            target_at=CASE WHEN $6::text IS NULL THEN target_at ELSE nullif($6,'')::timestamptz END WHERE id=$1`,
-			id, change.Status, change.Priority, change.Budget, change.Adaptive, change.Target)
+            target_at=CASE WHEN $6::text IS NULL THEN target_at ELSE nullif($6,'')::timestamptz END,
+            artifact_readers=coalesce($7::bigint[],artifact_readers) WHERE id=$1`,
+			id, change.Status, change.Priority, change.Budget, change.Adaptive, change.Target, change.Readers)
 		if err != nil || change.Status != "closed" {
 			return err
 		}

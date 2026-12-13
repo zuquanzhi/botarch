@@ -57,6 +57,29 @@ class IdentityTests(unittest.TestCase):
 
 
 class BridgeTests(unittest.TestCase):
+    def test_reading_attachment_text_and_emitting_a_handoff_are_separate_opt_ins(self):
+        job = dict(id=3, goal_id=1, kind="work", instruction="review", capability="check",
+                   lease_token="lease-secret", expires_at="unused", artifacts=[dict(id=7, version=2)])
+        output = dict(result={"ok": True}, botarch_handoff=dict(artifacts=[dict(title="draft", content="sample")]))
+        for enabled in (False, True):
+            worker = runner.Worker(SimpleNamespace(mode="json", bot=1, read_artifacts=enabled,
+                                                   collaborate=enabled), "bot-secret")
+            worker.post = Mock(side_effect=[job, {"content": "approved draft"}, None] if enabled else [job, None])
+            worker.execute = Mock(return_value=json.dumps(output))
+            worker.run_one()
+            sent = worker.execute.call_args.args[0]
+            self.assertNotIn("lease-secret", sent)
+            self.assertEqual("approved draft" in sent, enabled)
+            completion = worker.post.call_args.args[1]
+            if enabled:
+                self.assertEqual(worker.post.call_args_list[1].args, ("items/3/knowledge",
+                    dict(bot_id=1, lease_token="lease-secret", knowledge_id=7, version=2)))
+                self.assertEqual(completion["handoff"], output["botarch_handoff"])
+                self.assertEqual(completion["result"], output["result"])
+            else:
+                self.assertNotIn("handoff", completion)
+                self.assertEqual(completion["result"], output)
+
     def test_container_image_is_data_and_never_a_docker_option(self):
         for image in ("--privileged", "-v", "", "bad image", "foo\nbar", "/", None):
             with self.subTest(image=image), self.assertRaises(ValueError):

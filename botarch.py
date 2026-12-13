@@ -275,7 +275,7 @@ def run(client, args):
         if args.chat and args.json:
             raise ValueError("--chat is interactive and cannot be combined with --json")
         spec = dict(kind=args.kind, title=args.title, priority=args.priority, constraints=args.constraints)
-        for key in ("success_criteria", "budget_units", "worker_ids", "target_at", "adaptive"):
+        for key in ("success_criteria", "budget_units", "worker_ids", "artifact_readers", "target_at", "adaptive"):
             if getattr(args, key) is not None:
                 spec[key] = getattr(args, key)
         if args.lead is not None or args.chat:
@@ -346,6 +346,8 @@ def parser():
     goal.add_argument("--constraints", default="")
     goal.add_argument("--criteria", dest="success_criteria", help="Evidence needed for the goal")
     goal.add_argument("--workers", dest="worker_ids", type=int, nargs="+", help="Trusted specialist IDs")
+    goal.add_argument("--artifact-readers", type=int, nargs="+",
+                      help="Subset of --workers allowed to read text attached to successful work")
     goal.add_argument("--budget-units", type=int, help="Lifetime cap on configured attempt costs")
     goal.add_argument("--target-at", help="Target time with timezone in RFC 3339 format")
     goal.add_argument("--adaptive", action="store_true", default=None, help="Opt into measured routing and aging")

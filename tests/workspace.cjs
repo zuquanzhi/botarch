@@ -233,10 +233,25 @@ async function exercise(browser) {
   assert.ok(await primaryOption.evaluate(option => option.disabled && option.matches(":disabled")),
     await selector.evaluate(select => select.outerHTML));
   await selector.selectOption(String(standby.id));
+  await page.locator("dialog details.settings summary").click();
+  const specialist = id => page.locator("dialog details.settings > .checks input[value='" + id + "']");
+  await specialist(writer.id).check();
+  await specialist(reader.id).check();
+  const readers = page.getByRole("group", { name: "Readers of new work files" });
+  await readers.getByLabel("Scout #" + reader.id).check();
+  await specialist(reader.id).uncheck();
+  assert.equal(await readers.getByLabel("Scout #" + reader.id).isChecked(), false);
+  await specialist(reader.id).check();
+  await readers.getByLabel("Scout #" + reader.id).check();
   await submit("Create goal");
   await see("Relay");
   const shared = (await api("goals")).find(g => g.title === "Two trusted coordinators");
   assert.equal(shared.backup_coordinator_id, standby.id);
+  assert.deepEqual(shared.artifact_readers, [reader.id]);
+  await button("Priority").click();
+  await readers.getByLabel("Scout #" + reader.id).uncheck();
+  await submit("Save");
+  assert.deepEqual((await api("goals/" + shared.id)).artifact_readers, []);
   assert.equal(await api("bots/" + standby.id + "/claims", {}, standby.bot_token), null);
   await delegate("writing", "Explain the sample.", "Verify the sample's scope.");
   await refresh();

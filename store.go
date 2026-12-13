@@ -46,6 +46,9 @@ var reviews string
 //go:embed migrations/012.sql
 var channels string
 
+//go:embed migrations/013.sql
+var outputReaders string
+
 func migrate(ctx context.Context, db *sql.DB) error {
 	tx, e := db.BeginTx(ctx, nil)
 	if e != nil {
@@ -60,7 +63,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if e != nil {
 		return e
 	}
-	for i, statement := range []string{initial, credentials, capacityIndex, coordination, presence, standby, blockers, safeguards, parallelWork, sharing, reviews, channels} {
+	for i, statement := range []string{initial, credentials, capacityIndex, coordination, presence, standby, blockers, safeguards, parallelWork, sharing, reviews, channels, outputReaders} {
 		var applied bool
 		e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM botarch_versions WHERE version=$1)", i+1).Scan(&applied)
 		if e != nil {
@@ -95,6 +98,7 @@ type Goal struct {
 	AutoLimit           int            `json:"auto_limit"`
 	BudgetUnits         int64          `json:"budget_units"`
 	WorkerIDs           pq.Int64Array  `json:"worker_ids"`
+	ArtifactReaders     pq.Int64Array  `json:"artifact_readers"`
 	TargetAt            *time.Time     `json:"target_at"`
 	Adaptive            bool           `json:"adaptive"`
 }
@@ -113,6 +117,7 @@ type Completion struct {
 	Token   string          `json:"lease_token"`
 	Result  json.RawMessage `json:"result"`
 	Outcome string          `json:"outcome,omitempty"`
+	Handoff *handoff        `json:"handoff,omitempty"`
 }
 
 func (s service) transaction(ctx context.Context, fn func(*sql.Tx) error) error {

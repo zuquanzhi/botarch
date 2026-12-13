@@ -25,6 +25,7 @@ func TestAdapterProtocols(t *testing.T) { featureTest(t, "protocol") }
 func TestProjectReview(t *testing.T)    { featureTest(t, "review") }
 func TestGoalWakeups(t *testing.T)      { featureTest(t, "agenda") }
 func TestScopedSharing(t *testing.T)    { featureTest(t, "sharing") }
+func TestArtifactHandoff(t *testing.T)  { featureTest(t, "handoff") }
 func TestParallelReview(t *testing.T)   { featureTest(t, "parallel") }
 
 func TestExpiredChannel(t *testing.T) {

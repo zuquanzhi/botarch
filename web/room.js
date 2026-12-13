@@ -67,7 +67,8 @@ function download(note) {
   const url = URL.createObjectURL(new Blob([note.content], { type: "text/plain;charset=utf-8" }));
   const a = el("a");
   a.href = url;
-  a.download = "botarch-" + note.id + "-v" + note.version + ".txt";
+  const extension = note.title.toLowerCase().endsWith(".md") ? ".md" : ".txt";
+  a.download = "botarch-" + note.id + "-v" + note.version + extension;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

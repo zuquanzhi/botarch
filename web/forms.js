@@ -47,6 +47,16 @@ export function modal(title, submit, controls, save, danger = false) {
   dialog.showModal();
 }
 
+function artifactReaders(bots, selected = []) {
+  const boxes = bots.map(bot => Object.assign(el("input"), {
+    type: "checkbox", checked: selected.includes(bot.id), value: bot.id,
+  }));
+  const node = el("fieldset", "", el("legend", "", t("futureReaders")), el("p", "muted", t("readerHelp")),
+    el("div", "checks", boxes.map((box, i) =>
+      el("label", "check", box, bots[i].name + " #" + box.value))));
+  return { node, boxes, values: () => boxes.filter(b => b.checked).map(b => Number(b.value)) };
+}
+
 export function newGoal(bots, send) {
   const ready = bots.filter(bot => bot.status === "ready" && bot.authenticated);
   const leads = ready.filter(bot => bot.capabilities.includes("coordinate"));
@@ -59,10 +69,20 @@ export function newGoal(bots, send) {
   const due = Object.assign(el("input"), { type: "datetime-local" });
   const specialists = ready.filter(bot => bot.capabilities.some(c => c !== "coordinate"));
   const workers = specialists.map(bot => Object.assign(el("input"), { type: "checkbox", value: bot.id }));
+  const readers = artifactReaders(specialists);
+  const updateReaders = () => {
+    readers.node.hidden = !workers.some(box => box.checked);
+    workers.forEach((box, i) => {
+      readers.boxes[i].disabled = !box.checked;
+      if (!box.checked) readers.boxes[i].checked = false;
+    });
+  };
+  workers.forEach(box => { box.onchange = updateReaders; });
+  updateReaders();
   const advanced = el("details", "settings", el("summary", "", t("settings")), field("criteria", criteria),
     field("goalLimit", budget), field("target", due), el("label", "check", adaptive, t("adaptive")),
     el("p", "muted", t("scope")), el("div", "checks", workers.map((box,i) =>
-      el("label", "check", box, specialists[i].name + " #" + box.value))));
+      el("label", "check", box, specialists[i].name + " #" + box.value))), readers.node);
   const kind = choice(["work", "life"].map(key => [key, t(key)]));
   const priority = number(0);
   const constraints = text("constraints", 4096, true);
@@ -94,7 +114,8 @@ export function newGoal(bots, send) {
   ], () => {
     const goal = { title: title.value.trim(), kind: kind.value, priority: priority.valueAsNumber,
       constraints: constraints.value.trim(), success_criteria: criteria.value.trim(), budget_units: budget.valueAsNumber,
-      adaptive: adaptive.checked, worker_ids: workers.filter(box => box.checked).map(box => Number(box.value)) };
+      adaptive: adaptive.checked, worker_ids: workers.filter(box => box.checked).map(box => Number(box.value)),
+      artifact_readers: readers.values() };
     if (due.value) goal.target_at = new Date(due.value).toISOString();
     if (lead.value) {
       goal.coordinator_id = Number(lead.value);
@@ -106,7 +127,8 @@ export function newGoal(bots, send) {
   });
 }
 
-export function editPriority(goal, send) {
+export function editPriority(goal, bots, send) {
+  const readers = artifactReaders(bots.filter(b => goal.worker_ids.includes(b.id) && !b.revoked_at), goal.artifact_readers);
   const priority = number(goal.priority);
   const budget = number(goal.budget_units, 0, 1e12);
   const adaptive = Object.assign(el("input"), { type: "checkbox", checked: goal.adaptive });
@@ -117,9 +139,13 @@ export function editPriority(goal, send) {
   }
   const initial = due.value;
   modal("settings", "save", [field("priority", priority), field("goalLimit", budget), field("target", due),
-    el("label", "check", adaptive, t("adaptive"))], () => {
+    el("label", "check", adaptive, t("adaptive")), goal.worker_ids.length ? readers.node : null], () => {
     const update = { priority: priority.valueAsNumber, budget_units: budget.valueAsNumber, adaptive: adaptive.checked };
     if (due.value !== initial) update.target_at = due.value ? new Date(due.value).toISOString() : "";
+    const chosen = readers.values();
+    if (chosen.length !== goal.artifact_readers.length || chosen.some(id => !goal.artifact_readers.includes(id))) {
+      update.artifact_readers = chosen;
+    }
     return send("/goals/" + goal.id, update, "PATCH");
   });
 }

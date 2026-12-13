@@ -82,6 +82,10 @@ func (l workerLease) goal(ctx context.Context, tx *sql.Tx, item int64) (int64, e
 
 type letter struct {
 	workerLease
+	mailDraft
+}
+
+type mailDraft struct {
 	Kind      string        `json:"kind"`
 	Body      string        `json:"body"`
 	To        pq.Int64Array `json:"to"`
@@ -91,6 +95,60 @@ type letter struct {
 	TTL       int           `json:"ttl_seconds"`
 }
 
+func (in mailDraft) valid() bool {
+	return validText(in.Body, 2048) && validText(in.ClientID, 128) && len(in.To) <= 32 &&
+		in.Broadcast != (len(in.To) > 0) && in.TTL >= 0 && in.TTL <= 604800 &&
+		(in.Kind == "note" || in.Kind == "help" || in.Kind == "reply") && (in.Kind == "reply") == (in.Reply != nil)
+}
+
+func (s service) insertMail(ctx context.Context, tx *sql.Tx, goalID int64, source any, sender int64, in mailDraft) (int64, error) {
+	if !in.valid() {
+		return 0, requestError{400, "invalid message"}
+	}
+	if in.TTL == 0 {
+		in.TTL = 86400
+	}
+	var mid int64
+	var from any
+	if sender != 0 {
+		from = sender
+	}
+	if in.Reply != nil {
+		// Reply only to a visible conversation in this goal.
+		var visible bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM messages m WHERE id=$1 AND goal_id=$2
+           AND expires_at>clock_timestamp() AND ($3::bigint IS NULL OR from_bot=$3 OR
+             EXISTS(SELECT FROM recipients WHERE message_id=m.id AND bot_id=$3)))`, *in.Reply, goalID, from).Scan(&visible); err != nil {
+			return 0, err
+		}
+		if !visible {
+			return 0, requestError{409, "message unavailable"}
+		}
+	}
+	var recipients pq.Int64Array
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(array_agg(m.bot_id),'{}')
+        FROM goal_members m JOIN bots b ON b.id=m.bot_id
+        WHERE m.goal_id=$1 AND m.bot_id<>$2 AND ($3 OR m.bot_id=ANY($4))
+        AND b.status='ready' AND (NOT $5 OR b.credential_hash IS NOT NULL)`,
+		goalID, sender, in.Broadcast, in.To, s.admin != "").Scan(&recipients); err != nil {
+		return 0, err
+	}
+	if len(recipients) == 0 || (!in.Broadcast && len(recipients) != len(in.To)) {
+		return 0, requestError{409, "expected participating recipient identities"}
+	}
+	err := tx.QueryRowContext(ctx, `INSERT INTO messages(goal_id,item_id,from_bot,kind,body,client_id,reply_to,expires_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7,clock_timestamp()+$8*interval '1 second')
+        ON CONFLICT DO NOTHING RETURNING id`, goalID, source, from, in.Kind, in.Body, in.ClientID, in.Reply, in.TTL).Scan(&mid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, requestError{409, "message already sent"}
+	}
+	if err != nil {
+		return 0, err
+	}
+	_, err = tx.ExecContext(ctx, "INSERT INTO recipients(message_id,bot_id) SELECT $1,unnest($2::bigint[])", mid, recipients)
+	return mid, err
+}
+
 func (s service) postMail(worker bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, ok := pathID(w, r)
@@ -98,31 +156,25 @@ func (s service) postMail(worker bool) http.HandlerFunc {
 			return
 		}
 		var in letter
-		if !decode(r, w, &in) || !validText(in.Body, 2048) || !validText(in.ClientID, 128) || len(in.To) > 32 ||
-			(in.Broadcast == (len(in.To) > 0)) || in.TTL < 0 || in.TTL > 604800 ||
-			(in.Kind != "note" && in.Kind != "help" && in.Kind != "reply") || (in.Kind == "reply") != (in.Reply != nil) ||
-			(!worker && (in.BotID != 0 || in.Token != "")) {
+		if !decode(r, w, &in) || !in.mailDraft.valid() || (!worker && (in.BotID != 0 || in.Token != "")) {
 			bad(w)
 			return
 		}
-		if worker && !in.valid(s, w, r) {
+		if worker && !in.workerLease.valid(s, w, r) {
 			return
-		}
-		if in.TTL == 0 {
-			in.TTL = 86400
 		}
 		ctx := r.Context()
 		var mid int64
 		err := s.transaction(ctx, func(tx *sql.Tx) error {
 			goalID := id
-			var source, from any
+			var source any
 			if worker {
 				var err error
 				goalID, err = in.goal(ctx, tx, id)
 				if err != nil {
 					return err
 				}
-				source, from = id, in.BotID
+				source = id
 			}
 			var allowed bool
 			if err := tx.QueryRowContext(ctx, "SELECT status<>'closed' FROM goals WHERE id=$1", goalID).Scan(&allowed); err != nil {
@@ -131,39 +183,8 @@ func (s service) postMail(worker bool) http.HandlerFunc {
 			if !allowed {
 				return requestError{409, "goal is closed"}
 			}
-			if in.Reply != nil {
-				// Reply only to a visible conversation in this goal.
-				var visible bool
-				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM messages m WHERE id=$1 AND goal_id=$2
-           AND expires_at>clock_timestamp() AND ($3::bigint IS NULL OR from_bot=$3 OR
-             EXISTS(SELECT FROM recipients WHERE message_id=m.id AND bot_id=$3)))`, *in.Reply, goalID, from).Scan(&visible); err != nil {
-					return err
-				}
-				if !visible {
-					return requestError{409, "message unavailable"}
-				}
-			}
-			var recipients pq.Int64Array
-			if err := tx.QueryRowContext(ctx, `SELECT coalesce(array_agg(m.bot_id),'{}')
-        FROM goal_members m JOIN bots b ON b.id=m.bot_id
-        WHERE m.goal_id=$1 AND m.bot_id<>$2 AND ($3 OR m.bot_id=ANY($4))
-        AND b.status='ready' AND (NOT $5 OR b.credential_hash IS NOT NULL)`,
-				goalID, in.BotID, in.Broadcast, in.To, s.admin != "").Scan(&recipients); err != nil {
-				return err
-			}
-			if len(recipients) == 0 || (!in.Broadcast && len(recipients) != len(in.To)) {
-				return requestError{409, "expected participating recipient identities"}
-			}
-			err := tx.QueryRowContext(ctx, `INSERT INTO messages(goal_id,item_id,from_bot,kind,body,client_id,reply_to,expires_at)
-        VALUES($1,$2,$3,$4,$5,$6,$7,clock_timestamp()+$8*interval '1 second')
-        ON CONFLICT DO NOTHING RETURNING id`, goalID, source, from, in.Kind, in.Body, in.ClientID, in.Reply, in.TTL).Scan(&mid)
-			if errors.Is(err, sql.ErrNoRows) {
-				return requestError{409, "message already sent"}
-			}
-			if err != nil {
-				return err
-			}
-			_, err = tx.ExecContext(ctx, "INSERT INTO recipients(message_id,bot_id) SELECT $1,unnest($2::bigint[])", mid, recipients)
+			var err error
+			mid, err = s.insertMail(ctx, tx, goalID, source, in.BotID, in.mailDraft)
 			return err
 		})
 		if !failure(w, err) {

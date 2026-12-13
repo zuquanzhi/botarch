@@ -1,5 +1,7 @@
 // Interface text only. Goal, bot and decision content stays in its original language.
 const labels = {
+  futureReaders: ["Readers of new work files","新成果附件的读者","新しい成果ファイルの閲覧者"],
+  readerHelp: ["Share future completion attachments with selected specialists. Existing files keep their own permissions.","只对今后完成工作时提交的附件生效，已有文件保留各自的权限。","今後の作業完了時に添付されるファイルにのみ適用されます。既存のファイルの権限は変わりません。"],
   channels: ["Message channels","消息通道","メッセージチャネル"],
   channelWarning: ["Permanently disable this channel. Already queued requests remain in the workspace.","永久停用此通道。已排队的请求会保留。","このチャネルを永久に無効にします。登録済みの依頼は残ります。"],
   channelExpires: ["Expires","有效期至","有効期限"],

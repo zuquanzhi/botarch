@@ -24,7 +24,7 @@ type proposal struct {
 
 func parseProposal(data []byte) (proposal, error) {
 	var p proposal
-	invalid := requestError{400, "expected a delegate, ask or report proposal"}
+	invalid := requestError{400, "expected a delegate, parallel, ask or report proposal"}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&p) != nil || len(p.Plan) > 12 || (p.Action != "parallel" && len(p.Tasks) > 0) {
@@ -276,6 +276,14 @@ func (s service) complete(ctx context.Context, id int64, c Completion) error {
 		err = tx.QueryRowContext(ctx, completeSQL, id, c.BotID, c.Token, string(c.Result), state).Scan(&kind)
 		if err != nil {
 			return err
+		}
+		if c.Handoff != nil {
+			if kind != "work" || state != "completed" {
+				return requestError{400, "only successful specialist work may include a handoff"}
+			}
+			if err = s.saveHandoff(ctx, tx, g, id, c.BotID, *c.Handoff); err != nil {
+				return err
+			}
 		}
 		if err = ackDelivered(ctx, tx, id, c.BotID); err != nil || !g.Coordinator.Valid {
 			return err

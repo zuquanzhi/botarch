@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import botarch
 from bridge import check_endpoint
-from runner import HTTP_MODES, identity, valid_image
+from runner import HTTP_MODES, SPECIALIST_MODES, identity, valid_image
 
 
 RUNNER = Path(__file__).resolve().with_name("runner.py")
@@ -83,12 +83,13 @@ def load_team(path, allow_remote=False):
         allowed = {"name", "capabilities", "mode", "timeout", "backoff", "adapter", "cost_units"}
         options = ["--mode", mode]
         remote = False
-        if mode in ("json", "webhook", "mcp", "container", "a2a"):
-            allowed.add("report_blockers")
-            if type(bot.get("report_blockers", False)) is not bool:
-                raise ValueError(f"report_blockers must be true or false for {name}")
-            if bot.get("report_blockers"):
-                options.append("--report-blockers")
+        if mode in SPECIALIST_MODES:
+            for flag in ("report_blockers", "collaborate", "read_artifacts"):
+                allowed.add(flag)
+                if type(bot.get(flag, False)) is not bool:
+                    raise ValueError(f"{flag} must be true or false for {name}")
+                if bot.get(flag):
+                    options.append("--" + flag.replace("_", "-"))
         for setting in ("timeout", "backoff"):
             if setting in bot:
                 if type(bot[setting]) not in (float, int) or not 0 < bot[setting] <= 3600:
@@ -144,7 +145,9 @@ def load_team(path, allow_remote=False):
 
 def describe(team, as_json=False):
     rows = [dict(name=m.name, mode=m.mode, adapter=m.adapter, capabilities=m.capabilities,
-                 remote=m.remote, requires_key=bool(m.key_env), cost_units=m.cost_units) for m in team.values()]
+                 remote=m.remote, requires_key=bool(m.key_env), cost_units=m.cost_units,
+                 collaborate="--collaborate" in m.options, read_artifacts="--read-artifacts" in m.options)
+            for m in team.values()]
     if as_json:
         print(json.dumps(rows, ensure_ascii=False))
         return
@@ -152,6 +155,10 @@ def describe(team, as_json=False):
         flags = ["remote HTTPS" if row["remote"] else "local"]
         if row["requires_key"]:
             flags.append("adapter key required")
+        if row["read_artifacts"]:
+            flags.append("receives authorized file contents")
+        if row["collaborate"]:
+            flags.append("may attach files and send goal messages")
         if row["cost_units"] is not None:
             flags.append(f"{row['cost_units']} units per attempt")
         print(f"{row['name']} [{row['mode']}] {', '.join(row['capabilities'])} · {', '.join(flags)}")
