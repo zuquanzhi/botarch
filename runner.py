@@ -59,7 +59,7 @@ class Worker:
         public = {k: job[k] for k in ("id", "goal_id", "kind", "source_item_id", "capability",
                                       "instruction", "reason", "context", "branch_index",
                                       "messages", "memory", "artifacts") if k in job}
-        structured = self.opts.mode in ("json", "webhook", "chat")
+        structured = self.opts.mode in ("json", "webhook", "chat", "planner")
         turn = job.get("kind") == "coordination"
         prompt = job["instruction"]
         if structured or turn:
@@ -114,6 +114,8 @@ class Worker:
         end = time.monotonic() + self.opts.timeout
         with tempfile.TemporaryDirectory() as cwd, tempfile.TemporaryFile() as stdin:
             env = {"PATH": os.defpath, "HOME": cwd, "LANG": "C.UTF-8"}
+            if self.opts.mode == "planner":
+                args = [sys.executable, "-I", "-B", str(Path(__file__).resolve().with_name("planner.py"))]
             if self.opts.mode in ("webhook", "chat"):
                 args = [sys.executable, "-I", "-B", str(Path(__file__).resolve().with_name("bridge.py")),
                         self.opts.mode, self.opts.endpoint, self.opts.model or "",
@@ -206,7 +208,7 @@ def main():
     who.add_argument("--identity", type=Path, help="Private JSON file from botarch.py register")
     parser.add_argument("--executable", type=Path)
     parser.add_argument("--mode", choices=["stdin", "json", "hermes", "deepseek-smoke",
-                                           "chat", "webhook", "manual"], default="stdin")
+                                           "chat", "webhook", "manual", "planner"], default="stdin")
     parser.add_argument("--endpoint", help="Fixed webhook or Chat Completions URL")
     parser.add_argument("--model", help="Model name for chat mode")
     parser.add_argument("--allow-remote", action="store_true", help="Allow forwarding assigned jobs to this HTTPS endpoint")
@@ -246,6 +248,9 @@ def main():
             parser.error(str(exc))
     elif opts.endpoint or opts.model or opts.allow_remote:
         parser.error("HTTP settings require webhook or chat mode")
+    elif opts.mode == "planner":
+        if opts.executable:
+            parser.error("planner uses the built-in local rules")
     elif opts.mode == "manual":
         if opts.executable or not opts.once or not sys.stdin.isatty():
             parser.error("manual mode requires an interactive terminal and --once, without --executable")

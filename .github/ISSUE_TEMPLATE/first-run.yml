@@ -1,0 +1,44 @@
+name: First-run feedback
+description: Tell us where you got stuck or what helped you get started.
+title: "[First run] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English, 简体中文 and 日本語 are welcome.
+        Remove tokens, secrets, private goals and personal details. Share a short sanitized excerpt only.
+  - type: dropdown
+    id: flow
+    attributes:
+      label: What did you try?
+      options:
+        - Offline tour
+        - Local project review
+        - Disposable workspace
+        - Persistent workspace
+        - Connecting a bot
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: expectations
+    attributes:
+      label: What were you hoping to accomplish?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Where did you stop, or what was the most helpful step?
+      description: Include the first unclear instruction and what you saw instead.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Platform and version
+      placeholder: e.g. Windows with WSL, Python 3.11, Docker, commit ID
+  - type: textarea
+    id: next
+    attributes:
+      label: What change would make you use BotArch again?

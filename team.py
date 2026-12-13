@@ -41,7 +41,7 @@ def load_team(path, allow_remote=False):
             raise ValueError(f"{name} needs a list of non-empty capabilities")
         if len(set(caps)) != len(caps):
             raise ValueError(f"{name} has a duplicate capability")
-        if mode not in HTTP_MODES + PROCESS_MODES:
+        if mode not in HTTP_MODES + PROCESS_MODES + ("planner",):
             raise ValueError(f"{name} has an invalid mode")
         allowed = {"name", "capabilities", "mode", "timeout", "backoff"}
         options = ["--mode", mode]
@@ -73,6 +73,9 @@ def load_team(path, allow_remote=False):
             if "key_env" in bot and (not isinstance(bot["key_env"], str)
                                      or not re.fullmatch("BOTARCH_ADAPTER_[A-Z0-9_]+", bot["key_env"])):
                 raise ValueError(f"{name} requires a dedicated BOTARCH_ADAPTER_* key variable")
+        elif mode=="planner":
+            if caps!=["coordinate"]:
+                raise ValueError("planner requires only the coordinate capability")
         else:
             allowed.add("executable")
             if not isinstance(bot.get("executable"), str):

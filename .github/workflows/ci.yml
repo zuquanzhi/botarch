@@ -62,3 +62,4 @@ jobs:
         run: |
           bash scripts/demo.sh
           bash scripts/demo.sh --workspace </dev/null
+          bash scripts/demo.sh --workspace . </dev/null

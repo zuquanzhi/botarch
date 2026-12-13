@@ -77,6 +77,13 @@ func parseProposal(data []byte) (proposal, error) {
 const briefSQL = `SELECT $2::jsonb || jsonb_build_object('context',jsonb_build_object(
     'title',g.title,'constraints',g.constraints,'kind',g.kind,'priority',g.priority,
     'success_criteria',g.success_criteria,'target_at',g.target_at,
+    'round_request',(SELECT instruction FROM items WHERE goal_id=g.id AND kind='coordination'
+         AND id>coalesce((SELECT max(id) FROM items WHERE goal_id=g.id AND kind='coordination' AND result->>'action'='report'),0)
+         ORDER BY id LIMIT 1),
+    'round_steps',coalesce((SELECT jsonb_object_agg(capability,n) FROM (
+        SELECT capability,count(*) AS n FROM items WHERE goal_id=g.id AND kind='work' AND state IN ('completed','blocked','cancelled')
+          AND id>coalesce((SELECT max(id) FROM items WHERE goal_id=g.id AND kind='coordination' AND result->>'action'='report'),0)
+        GROUP BY capability) counts),'{}'::jsonb),
     'last_report',(SELECT result->>'message' FROM items WHERE goal_id=g.id AND kind='coordination'
         AND result->>'action'='report' ORDER BY id DESC LIMIT 1),
     'plan',coalesce((SELECT result->'plan' FROM items WHERE goal_id=g.id AND kind='coordination'

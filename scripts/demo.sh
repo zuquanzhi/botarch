@@ -6,10 +6,11 @@ set +x
 cd "$(dirname "$0")/.."
 command -v go >/dev/null
 command -v python3 >/dev/null
-if (( $# > 1 )) || [[ $# == 1 && $1 != --workspace ]]; then
-    echo "Usage: bash scripts/demo.sh [--workspace]" >&2
+if (( $# > 2 )) || [[ $# -ge 1 && $1 != --workspace ]]; then
+    echo "Usage: bash scripts/demo.sh [--workspace [PROJECT_DIRECTORY]]" >&2
     exit 2
 fi
+if [[ $# -eq 2 && ! -d $2 ]]; then echo "Expected a local project directory." >&2; exit 2; fi
 
 pg_id='' server_id='' team_id='' tmp=''
 cleanup() {
@@ -65,9 +66,13 @@ if [[ -z "$url" ]]; then echo "Temporary API did not start." >&2; exit 1; fi
 export BOTARCH_URL="$url"
 team=(python3 -B team.py)
 config=(examples/team.toml --state "$tmp/team")
+if [[ $# -eq 2 ]]; then config=(examples/review.toml --state "$tmp/team"); fi
 BOTARCH_ADMIN_TOKEN="$admin" "${team[@]}" init "${config[@]}"
 "${team[@]}" run "${config[@]}" >"$tmp/team.log" &
 team_id=$!
+if [[ $# -eq 2 ]]; then
+    BOTARCH_ADMIN_TOKEN="$admin" python3 -B examples/review.py "$2" --submit --state "$tmp/team"
+fi
 BOTARCH_ADMIN_TOKEN="$admin" python3 -B - <<'PY'
 import os
 import time
@@ -75,7 +80,8 @@ import time
 from botarch import Client, coordinator_id
 
 api = Client(os.environ["BOTARCH_URL"], os.environ["BOTARCH_ADMIN_TOKEN"])
-goal = api.call("goals", dict(kind="work", title="Make setup easier for a new user",
+existing = api.get("goals")
+goal = existing[0] if existing else api.call("goals", dict(kind="work", title="Make setup easier for a new user",
     priority=10, constraints="Use synthetic data only. Keep all changes local.",
     coordinator_id=coordinator_id(api, "auto"), auto_capabilities=["research", "coding"],
     auto_limit=2), 201)
@@ -83,7 +89,7 @@ for _ in range(120):
     data = api.get(f"goals/{goal['id']}")
     if data["work_completed"] == 2 and any(d["status"] == "pending" and d["kind"] == "approval"
                                          for d in data["decisions"]):
-        print("Research and coding complete. The writing step is waiting for approval.")
+        print("Two specialist results are ready. The draft is waiting for approval.")
         break
     time.sleep(0.25)
 else:
