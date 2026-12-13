@@ -154,7 +154,7 @@ For an atomic handoff, a successful work completion can include `handoff` with u
 
 The [private relay](channels.md) uses a separate credential in auth mode. The owner calls `POST /channels` with `name`, 1–32 distinct open `goal_ids`, optional `ttl_seconds` (one day by default, at most one year) and optional `event_limit` (0–100, default 0). The `201` response includes a one-time `channel_token` and `id`. Inspect grants with `GET /channels` and revoke with `DELETE /channels/{id}`. The database retains a digest of each live credential.
 
-Only a channel bearer can read `GET /feed`. Each shared goal exposes `id`, `status`, `work_completed`, `unfinished`, `pending`, `notices` and `pending_events`. With an event allowance, `POST /feed/{id}/events` accepts `event_key` and `message`. The server deduplicates within this channel and goal and atomically charges one successful submission. A successful write returns `204`. A missing grant or exhausted limit returns `403`. Expired and revoked channels receive `401`.
+Only a channel bearer can read `GET /feed`. Each shared goal exposes `id`, `status`, `work_completed`, `unfinished`, `pending`, `notices` and `pending_events`. With an event allowance, `POST /feed/{id}/events` accepts `event_key` and `message`. The server deduplicates within this channel and goal and atomically charges one successful submission. A successful write returns `204`. An already committed key returns `409` with `event already recorded`, even after the last permitted submission. A missing grant or exhausted limit for a new request returns `403`. Expired and revoked channels receive `401`.
 
 ## Scheduling and recovery
 

@@ -47,7 +47,9 @@ def local_origin(value):
 
 
 class APIError(Exception):
-    pass
+    def __init__(self, message, status=None, detail=""):
+        super().__init__(message)
+        self.status, self.detail = status, detail
 
 
 class Client:
@@ -73,7 +75,8 @@ class Client:
                     detail = ""
                     if payload and response.getheader("Content-Type") == "application/json":
                         detail = json.loads(payload).get("error", "")
-                    raise APIError(f"{method} {path} returned {response.status} {detail}".strip())
+                    raise APIError(f"{method} {path} returned {response.status} {detail}".strip(),
+                                   response.status, detail)
                 return json.loads(payload) if payload else None
         finally:
             conn.close()

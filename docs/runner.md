@@ -111,6 +111,25 @@ Replace `GOAL_ID` with the number from submission. Approve the proposed draft, w
 
 After updating a project use `python3 examples/review.py . --follow GOAL_ID`. The original grant covers three automatic steps across the goal's lifetime, including two audits and one file check. Later rounds or rework may need additional approvals. A plain chat message cannot rescan a directory. To create a standalone draft without a server or independent review, use `python3 examples/review.py . --out first-run.md`.
 
+### Recheck when project indicators change
+
+A persistent workspace can request another review when any of the nine indicators changes. This is useful when the first draft asks for a missing quickstart and a later edit adds one. A change in the wording alone may leave all nine indicators unchanged.
+
+Run the following commands with the five local review workers active. Choose a new private identity path. The owner credential is needed for setup only.
+
+```bash
+BOTARCH_ADMIN_TOKEN="$(cat .botarch/admin)" python3 examples/review.py . --submit \
+  --rounds 3 --watch-file .botarch/project.channel.json --ttl-days 7
+unset BOTARCH_ADMIN_TOKEN
+python3 examples/review.py . --watch .botarch/project.channel.json --interval 300
+```
+
+The example permits the first review and two subsequent changed snapshots. It creates a single-goal [channel](api.md#channel-credentials) with two event submissions and a goal-wide allowance of nine routine checks. Writing still requires explicit approval. `--rounds` accepts 2–33 and determines the maximum event allowance and automatic step budget. Actual work consumes that budget even if a round ends early. The channel expires after one day unless `--ttl-days` selects 1–365.
+
+The watcher runs in the foreground until interrupted, closed or out of submissions. Add `--once` to check once and exit. The default interval is 300 seconds and the minimum is 60. It waits while work, decisions and earlier events are pending. It skips paused goals and sends only changed indicators to the loopback service. The project directory stays local. An authorized request can wake the coordinator at its next poll.
+
+Keep the identity file and its adjacent `.state` checkpoint together in private storage. The checkpoint retains a pending snapshot until the server confirms delivery. Retrying after a lost response uses the same event key. To stop checking, press Ctrl+C. To revoke access, use **Controls → Message channels**. Restarting the same command with its original directory and identity resumes from the last checkpoint.
+
 ## Control costs and access
 
 Create a goal with `--criteria "One local draft"`, `--workers 3 4` and `--artifact-readers 4` to bind specialist work to selected IDs and let only bot 4 receive files attached to future completions. Use IDs from `python3 botarch.py bots`. `--target-at` accepts an RFC 3339 timestamp. `--adaptive` opts this goal into [measured routing](api.md#scheduling-and-recovery).

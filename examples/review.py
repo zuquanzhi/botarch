@@ -1,4 +1,4 @@
-"""Check a local repository's first-run path. No network unless --submit or --follow is specified."""
+"""Inspect a local project's first-run path or work with a loopback BotArch team."""
 import argparse
 import json
 import os
@@ -7,6 +7,8 @@ import sys
 from pathlib import Path
 
 from review_bot import CHECKS, digest, draft, evaluate, verify
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
 def inspect(root):
@@ -41,7 +43,6 @@ def inspect(root):
 
 
 def connect(args):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     import botarch
     secret = os.environ.get("BOTARCH_ADMIN_TOKEN")
     if not secret:
@@ -75,10 +76,14 @@ def submit(args, facts):
             raise ValueError("Select a goal created by this review team")
         client.call(f"goals/{args.follow}/messages", {"report_id":goal["items"][-1]["id"],"message":body},204)
         return args.follow
-    return client.call("goals", dict(kind="work",title="Help more people try this project",
+    spec = dict(kind="work",title="Help more people try this project",
         constraints=body,success_criteria="New users can identify and try the first action, then provide feedback.",
         coordinator_id=lead,worker_ids=list(members.values()),artifact_readers=readers,
-        auto_capabilities=[*CHECKS, "feedback.check"],auto_limit=3),201)["id"]
+        auto_capabilities=[*CHECKS, "feedback.check"],auto_limit=3 * (args.rounds or 1))
+    if args.watch_file:
+        from review_watch import provision
+        return provision(args, client, spec)
+    return client.call("goals", spec, 201)["id"]
 
 
 def verified_file(client, goal_id):
@@ -120,11 +125,29 @@ def main():
     choice.add_argument("--submit",action="store_true",help="Create an authenticated goal with the review team")
     choice.add_argument("--follow",type=int,help="Send a new snapshot after a completed report")
     choice.add_argument("--export", type=int, metavar="GOAL_ID", help="Export only the latest independently verified file")
+    choice.add_argument("--watch", type=Path, metavar="IDENTITY", help="Queue fresh snapshots when indicators change")
+    parser.add_argument("--watch-file", type=Path, help="Create a bounded watcher identity with --submit and --rounds")
+    parser.add_argument("--rounds", type=int, help="Initial round plus 1–32 possible changes")
+    parser.add_argument("--ttl-days", type=int, help="Watcher lifetime, defaults to one day")
+    parser.add_argument("--interval", type=int, help="Seconds between checks, at least 60, default 300")
+    parser.add_argument("--once", action="store_true", help="Check the watcher once and exit")
     parser.add_argument("--out", type=Path, help="Write to a new Markdown file without overwriting anything")
     parser.add_argument("--state",type=Path,default=Path(".botarch"))
     parser.add_argument("--url",default=os.getenv("BOTARCH_URL","http://127.0.0.1:8080"))
     args = parser.parse_args()
     try:
+        if args.watch_file or args.rounds is not None or args.ttl_days is not None:
+            if (not args.submit or not args.watch_file or not 2 <= (args.rounds or 0) <= 33
+                    or args.ttl_days is not None and not 1 <= args.ttl_days <= 365):
+                raise ValueError("Use --submit --watch-file PATH --rounds 2..33 and optionally --ttl-days 1..365")
+        if (args.once or args.interval is not None) and not args.watch:
+            raise ValueError("--once and --interval are for --watch")
+        if args.watch:
+            if args.out or args.interval is not None and args.interval < 60:
+                raise ValueError("Use --watch without --out and choose an interval of at least 60 seconds")
+            from review_watch import watch
+            watch(args, inspect)
+            return
         if args.export is not None:
             if args.export < 1 or not args.out:
                 raise ValueError("Use --export GOAL_ID with --out FILE.md")
@@ -145,6 +168,8 @@ def main():
                 save(args.out, text)
             else:
                 print(text)
+    except KeyboardInterrupt:
+        return
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     except Exception as exc:

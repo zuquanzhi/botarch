@@ -32,6 +32,14 @@ def wait(gid, check):
     raise AssertionError("Review team timed out")
 
 
+def changes(directory, identity, expected=True):
+    cmd = subprocess.run([sys.executable, "-B", "examples/review.py", directory, "--watch", identity, "--once"],
+                         env=public, text=True, capture_output=True, timeout=10)
+    assert (cmd.returncode == 0) == expected, cmd.stderr
+    assert "channel_token" not in cmd.stdout + cmd.stderr
+    return cmd.stdout
+
+
 def verify_tour(approved, declined, text):
     """Keep only reproducible, non-identifying fields for the offline replay."""
     branch = approved["items"][-8:]
@@ -109,14 +117,39 @@ with tempfile.TemporaryDirectory() as folder:
         stale = subprocess.run([sys.executable,"-B","examples/review.py","--export",str(gid),"--out",str(rejected)],
                                env=private, capture_output=True, text=True, timeout=10)
         assert stale.returncode != 0 and "changed" in stale.stderr and not rejected.exists()
-        run("examples/review.py",".","--state",state,"--submit")
+        watcher = state / "project.channel.json"
+        run("examples/review.py", project, "--state", state, "--submit", "--watch-file", watcher, "--rounds", "3")
         another=next(g["id"] for g in api("goals") if g["id"]!=gid)
         pending=wait(another,lambda g:len(g["decisions"])==1)
+        assert pending["auto_limit"] == 9
+        assert "Waiting" in changes(project, watcher)
+        changes(folder, watcher, expected=False)
         api(f"decisions/{pending['decisions'][0]['id']}",dict(action="reject",message="Keep the two findings only."),204)
         declined=wait(another,lambda g:g["items"][-1]["state"]=="completed" and g["items"][-1]["result"].get("action")=="report")
         assert declined["work_completed"]==2 and declined["status"]=="active"
         assert not api(f"goals/{another}/knowledge")
         verify_tour(final, declined, text)
+        assert "unchanged" in changes(project, watcher)
+        project_readme = project / "README.md"
+        project_readme.write_text("# Sample\n## Quickstart\n" + confidential)
+        assert "1 change requests remaining" in changes(project, watcher)
+        waiting = wait(another, lambda g: len(g["decisions"]) == 2)
+        assert "start" not in waiting["items"][-3]["result"]["missing"]
+        event, = api(f"goals/{another}/agenda")["events"]
+        assert event["turn_id"] and confidential not in event["message"] and folder not in event["message"]
+        assert all(type(flag) is bool for flag in json.loads(event["message"])["facts"].values())
+        assert confidential not in watcher.read_text() and folder not in watcher.read_text()
+        project_readme.write_text("# Sample\n" + confidential)
+        assert "Waiting" in changes(project, watcher)
+        api(f"decisions/{waiting['decisions'][-1]['id']}", dict(action="reject", message="No draft"), 204)
+        wait(another, lambda g: g["items"][-1]["state"] == "completed" and g["items"][-1]["result"].get("action") == "report")
+        assert "0 change requests remaining" in changes(project, watcher)
+        assert "allowance used" in changes(project, watcher)
+        assert api("channels")[0]["events_used"] == 2
+        last = wait(another, lambda g: len(g["decisions"]) == 3)
+        assert "start" in last["items"][-3]["result"]["missing"]
+        assert len(api(f"goals/{another}/agenda")["events"]) == 2
+        print("PASS scoped change watcher, idle suppression, reverting indicators and bounded event allowance")
         print("PASS five rule workers, parallel checks, private file, independent verification, export, stale version and fresh snapshot")
     finally:
         supervisor.terminate()

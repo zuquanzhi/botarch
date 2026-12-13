@@ -37,6 +37,7 @@ api(post, event, 409, key=key)
 def submit(n):
     return lambda: api(post, dict(event, event_key=str(n)), None, key=key)[0]
 assert sorted(race(submit(1), submit(2), submit(3))) == [204, 403, 403]
+api(post, event, 409, key=key)
 assert api("feed", key=key)[0]["pending_events"] == 2
 assert not api(f"goals/{private}/agenda")["events"]
 channels = api("channels")

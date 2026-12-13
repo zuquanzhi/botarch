@@ -136,10 +136,22 @@ func (s service) feed(w http.ResponseWriter, r *http.Request) {
 		if !write {
 			return tx.QueryRowContext(ctx, feedSQL, true, goals).Scan(&summary)
 		}
-		if !slices.Contains(goals, gid) || remaining == 0 {
+		if !slices.Contains(goals, gid) {
 			return requestError{403, "event not authorized"}
 		}
 		in.Key = fmt.Sprintf("channel/%d/%x", id, sha256.Sum256([]byte(in.Key)))
+		if remaining == 0 {
+			// A caller that lost the last successful response can distinguish
+			// an already committed event from a newly exhausted allowance.
+			var duplicate bool
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM goal_events WHERE goal_id=$1 AND event_key=$2)", gid, in.Key).Scan(&duplicate); err != nil {
+				return err
+			}
+			if duplicate {
+				return requestError{409, "event already recorded"}
+			}
+			return requestError{403, "event not authorized"}
+		}
 		if _, err := appendEvent(ctx, tx, gid, in); err != nil {
 			return err
 		}

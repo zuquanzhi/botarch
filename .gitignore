@@ -2,6 +2,7 @@
 .botarch/
 *.bot.json
 *.channel.json
+*.channel.json.state
 .env
 .env.*
 !.env.example
