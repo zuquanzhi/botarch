@@ -221,6 +221,7 @@ async function exercise(browser) {
   const retried = (await api("goals/" + retryGoal.id)).items.filter(i => i.kind === "work");
   assert.equal(retried.length, 1);
   assert.equal(retried[0].attempts[0].recovery.action, "retry");
+  await finish(lead, { action: "report", message: "Recovery complete." });
   const standby = await register("Relay", "coordinate");
   await refresh();
   await page.locator("#new-goal").click();
@@ -237,6 +238,23 @@ async function exercise(browser) {
   const shared = (await api("goals")).find(g => g.title === "Two trusted coordinators");
   assert.equal(shared.backup_coordinator_id, standby.id);
   assert.equal(await api("bots/" + standby.id + "/claims", {}, standby.bot_token), null);
+  await delegate("writing", "Explain the sample.", "Verify the sample's scope.");
+  await refresh();
+  await button("Approve once").click();
+  await see("Approved");
+  const blocked = await claim(writer);
+  await api("items/" + blocked.id + "/completion", {
+    bot_id: writer.id, lease_token: blocked.lease_token, outcome: "blocked",
+    result: { message: "The sample is missing a target platform." },
+  }, writer.bot_token);
+  await refresh();
+  await see("The sample is missing a target platform.");
+  const handback = page.locator("article").filter({ hasText: "The sample is missing a target platform." });
+  await handback.locator(".event-title .pill.blocked").waitFor();
+  await handback.locator("summary").click();
+  await handback.locator(".attempt .pill.blocked").waitFor();
+  await page.locator(".tabs button").last().click();
+  await see("Completed specialist work will appear here.");
   await button("Disconnect").click();
   assert.ok(!(await page.content()).includes("Two trusted coordinators"));
   assert.deepEqual(errors, []);

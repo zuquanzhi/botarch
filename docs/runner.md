@@ -109,6 +109,12 @@ To use a custom executable, copy the example TOML and change a member's `mode` a
 
 A valid executable response is `{"finding":"The sample exits silently."}`. Coordination turns additionally carry `context`. See [examples/team_bot.py](../examples/team_bot.py) for a working implementation.
 
+### Report a blocker
+
+For a JSON or webhook specialist on a coordinated goal, set `report_blockers = true` in its TOML entry or pass `--report-blockers` to the standalone runner. This reserves a single-field response, `{"botarch_blocker":"The sample is missing its target platform."}`. A webhook wraps it in `{"result":{"botarch_blocker":"The sample is missing its target platform."}}`.
+
+The runner converts the message to an explicit [blocked outcome](coordination.md#when-a-specialist-cannot-finish). Only use this signal on delegated steps. Keep the message within 2,048 UTF-8 bytes. With the option omitted, existing JSON responses remain ordinary results.
+
 ### HTTP endpoints
 
 A team can mix modes. This configuration is a template for two **operator-provided** local endpoints. Configure the actual ports, paths and model before use.

@@ -123,6 +123,30 @@ class BridgeTests(unittest.TestCase):
         self.assertNotIn("\x1b", out.getvalue())
         renew.assert_called_once()
 
+    def test_specialist_blocker_is_opt_in_and_has_no_action_authority(self):
+        signal = {"botarch_blocker": "Missing input"}
+        job = dict(id=3, goal_id=1, kind="work", source_item_id=2, instruction="Review the local sample",
+                   capability="review", lease_token="lease", expires_at="unused")
+        for enabled in (False, True):
+            worker = runner.Worker(SimpleNamespace(mode="json", bot=1, report_blockers=enabled), "fixture")
+            worker.execute = Mock(return_value=json.dumps(signal))
+            worker.post = Mock(side_effect=[job, None])
+            worker.run_one()
+            path, body = worker.post.call_args.args
+            self.assertEqual(path, "items/3/completion")
+            if enabled:
+                self.assertEqual(body["outcome"], "blocked")
+                self.assertEqual(body["result"], {"message": "Missing input"})
+            else:
+                self.assertNotIn("outcome", body)
+                self.assertEqual(body["result"], signal)
+        for extra in [{"action": "approve"}, {"botarch_blocker": ""}, {"botarch_blocker": "界" * 700}]:
+            worker.execute.return_value = json.dumps(dict(signal, **extra))
+            worker.post = Mock(side_effect=[job])
+            with self.assertRaisesRegex(ValueError, "blocker message"):
+                worker.run_one()
+            worker.post.assert_called_once()
+
 
 class OperatorTests(unittest.TestCase):
     def test_invalid_bearer_is_never_echoed_by_http_client(self):

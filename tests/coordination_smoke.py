@@ -166,3 +166,52 @@ assert missing["capability"] == "reading" and missing["goal_id"] == manual
 bot("reader", "reading")
 assert not get("inbox")["unmatched"]
 print("PASS scoped context, atomic handoffs, inbox, approval race, questions, follow-up, goal controls")
+
+# Only an explicit outcome from the current specialist may stop a step.
+# Free-form result data keeps its original success semantics.
+blocker = {"message": "The sample is missing the target operating system."}
+call(f"goals/{manual}/items", body=dict(capability="writing", instruction="Manual draft"), status=201)
+ordinary = claim(writer)
+call(f"items/{ordinary['id']}/completion", writer["bot_token"],
+     lease(writer, ordinary, outcome="blocked", result=blocker), 409)
+finish(writer, ordinary, blocker)
+assert get(f"goals/{manual}")["work_completed"] == 1
+
+handoff = call("goals", body=dict(spec, title="Explain setup on one platform"), status=201)["id"]
+turn = claim(lead)
+call(f"items/{turn['id']}/completion", key, lease(lead, turn, outcome="blocked", result=blocker), 409)
+finish(lead, turn, proposal)
+task = claim(writer)
+path = f"items/{task['id']}/completion"
+body = lease(writer, task, outcome="blocked", result=blocker)
+call(path, key, body, 403)
+for invalid in [dict(body, outcome="skip"), dict(body, result={"message": " "}),
+                dict(body, result=dict(blocker, action="approve"))]:
+    call(path, writer["bot_token"], invalid, 400)
+race(path, writer["bot_token"], body)
+finish(writer, task, {"text": "Too late"}, 409)
+snapshot = get(f"goals/{handoff}")
+assert (snapshot["work_completed"], snapshot["blocked"], snapshot["completed"], snapshot["total"]) == (0, 1, 1, 3)
+assert snapshot["items"][1]["state"] == "blocked" and snapshot["items"][1]["result"] == blocker
+assert snapshot["items"][1]["attempts"][0]["completed_at"]
+assert snapshot["auto_used"] == 1 and not get("inbox")["decisions"]
+claim(writer, 204)
+turn = claim(lead)
+assert turn["source_item_id"] == task["id"]
+recent = turn["context"]["history"][-1]
+assert recent["state"] == "blocked" and recent["result"] == blocker
+finish(lead, turn, dict(action="ask", message="Which platform should the draft cover?"))
+question, = get("inbox")["decisions"]
+call(f"decisions/{question['id']}", body=dict(action="answer", message="Linux"), status=204)
+finish(lead, claim(lead), dict(proposal, instruction="Write a Linux guide."))
+review, = get("inbox")["decisions"]
+assert review["reason"] == "Automatic step limit reached"
+claim(writer, 204)
+call(f"decisions/{review['id']}", body=dict(action="approve"), status=204)
+next_work = claim(writer)
+assert next_work["id"] != task["id"]
+finish(writer, next_work, {"text": "Linux draft ready."})
+finish(lead, claim(lead), dict(action="report", message="Reviewed the Linux draft."))
+saved = get(f"goals/{handoff}")
+assert saved["work_completed"] == 1 and saved["blocked"] == 1 and saved["status"] == "active"
+print("PASS explicit blocker, no false success, single handoff, owner clarification and fresh approval")

@@ -28,6 +28,9 @@ var presence string
 //go:embed migrations/006.sql
 var standby string
 
+//go:embed migrations/007.sql
+var blockers string
+
 func migrate(ctx context.Context, db *sql.DB) error {
 	tx, e := db.BeginTx(ctx, nil)
 	if e != nil {
@@ -42,7 +45,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if e != nil {
 		return e
 	}
-	for i, statement := range []string{initial, credentials, capacityIndex, coordination, presence, standby} {
+	for i, statement := range []string{initial, credentials, capacityIndex, coordination, presence, standby, blockers} {
 		var applied bool
 		e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM botarch_versions WHERE version=$1)", i+1).Scan(&applied)
 		if e != nil {
@@ -85,9 +88,10 @@ type Work struct {
 	Instruction string `json:"instruction"`
 }
 type Completion struct {
-	BotID  int64           `json:"bot_id"`
-	Token  string          `json:"lease_token"`
-	Result json.RawMessage `json:"result"`
+	BotID   int64           `json:"bot_id"`
+	Token   string          `json:"lease_token"`
+	Result  json.RawMessage `json:"result"`
+	Outcome string          `json:"outcome,omitempty"`
 }
 
 func (s service) transaction(ctx context.Context, fn func(*sql.Tx) error) error {
@@ -138,7 +142,7 @@ const claimSQL = `WITH candidate AS (
 const completeSQL = `WITH current AS MATERIALIZED (
  SELECT id,expires_at FROM items WHERE id=$1 AND bot_id=$2 AND token::text=$3 AND state='leased' FOR UPDATE
 ), done AS (
- UPDATE items i SET state='completed',result=$4::jsonb,token=NULL
+ UPDATE items i SET state=$5,result=$4::jsonb,token=NULL
  FROM current c WHERE i.id=c.id AND c.expires_at>clock_timestamp()
  RETURNING i.id,i.bot_id,i.expires_at,i.kind
 ) UPDATE attempts a SET completed_at=clock_timestamp() FROM done
@@ -146,6 +150,7 @@ const completeSQL = `WITH current AS MATERIALIZED (
 
 const progressSQL = `SELECT to_jsonb(g)||jsonb_build_object('total',count(i.id),
  'completed',count(i.id) FILTER(WHERE i.state='completed'),
+ 'blocked',count(i.id) FILTER(WHERE i.state='blocked'),
  'work_completed',count(i.id) FILTER(WHERE i.state='completed' AND i.kind='work'),
  'decisions',coalesce((SELECT jsonb_agg(to_jsonb(d) ORDER BY d.id)
  FROM decisions d JOIN items di ON di.id=d.item_id WHERE di.goal_id=g.id),'[]'::jsonb),

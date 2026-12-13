@@ -63,7 +63,7 @@ const briefSQL = `SELECT $2::jsonb || jsonb_build_object('context',jsonb_build_o
             (SELECT r.message FROM recoveries r JOIN attempts a ON a.id=r.attempt_id
              WHERE a.item_id=i.id AND r.action='skip') AS skipped_because
         FROM items i LEFT JOIN decisions d ON d.item_id=i.id
-        WHERE i.goal_id=g.id AND i.state IN ('completed','cancelled')
+        WHERE i.goal_id=g.id AND i.state IN ('completed','cancelled','blocked')
         ORDER BY i.id DESC LIMIT 8
     ) entry),'[]'::jsonb))) FROM goals g WHERE g.id=$1`
 
@@ -153,8 +153,30 @@ func (s service) complete(ctx context.Context, id int64, c Completion) error {
 			return err
 		}
 		var p proposal
+		state := "completed"
 		if g.Coordinator.Valid && len(c.Result) > 16384 {
 			return requestError{400, "coordinated results must fit in 16384 bytes"}
+		}
+		if c.Outcome != "" && c.Outcome != "blocked" {
+			return requestError{400, "unknown outcome"}
+		}
+		if c.Outcome == "blocked" {
+			if kind != "work" || !g.Coordinator.Valid {
+				return requestError{409, "only a delegated step can report a blocker"}
+			}
+			var blocker struct {
+				Message string `json:"message"`
+			}
+			decoder := json.NewDecoder(bytes.NewReader(c.Result))
+			decoder.DisallowUnknownFields()
+			if decoder.Decode(&blocker) != nil || !validText(blocker.Message, 2048) {
+				return requestError{400, "expected a blocker message"}
+			}
+			c.Result, err = json.Marshal(blocker)
+			if err != nil {
+				return err
+			}
+			state = "blocked"
 		}
 		if kind == "coordination" {
 			if !g.Coordinator.Valid || (g.Coordinator.Int64 != c.BotID && (!g.Backup.Valid || g.Backup.Int64 != c.BotID)) {
@@ -170,12 +192,17 @@ func (s service) complete(ctx context.Context, id int64, c Completion) error {
 				return err
 			}
 		}
-		err = tx.QueryRowContext(ctx, completeSQL, id, c.BotID, c.Token, string(c.Result)).Scan(&kind)
+		err = tx.QueryRowContext(ctx, completeSQL, id, c.BotID, c.Token, string(c.Result), state).Scan(&kind)
 		if err != nil || !g.Coordinator.Valid {
 			return err
 		}
 		if kind == "coordination" {
 			return applyProposal(ctx, tx, g, id, p)
+		}
+		if state == "blocked" {
+			return queueTurn(ctx, tx, g.ID, id,
+				"Review the specialist's blocker. Check for prior effects before proposing further work. Ask the owner if a decision is needed.",
+				"Specialist reported a blocker")
 		}
 		return queueTurn(ctx, tx, g.ID, id, "Review the specialist's result and choose the next action.", "Specialist completed work")
 	})

@@ -15,6 +15,7 @@ flowchart TD
     Review -->|Approve once| Work
     Review -->|Decline with feedback| Turn
     Work -->|Result saved| Turn
+    Work -->|Reports missing input| Turn
     Turn -->|ask| Question["Owner answers"]
     Question --> Turn
     Turn -->|report| Report["Round ends · goal stays active"]
@@ -27,7 +28,7 @@ The administrator names a registered `coordinate` bot when creating the goal. On
 
 A backup becomes eligible when a coordination lease expires or when a queued turn is at least two minutes old. The primary remains eligible. Either one must acquire the item in PostgreSQL, and the normal slot, deadline and attempt limits still apply. A busy or slow coordinator with a valid lease keeps it. Each new turn starts with the primary again.
 
-The coordinator receives the current instruction and a `context` object containing the goal title, category, constraints, priority, available specialist capabilities, preauthorized capabilities, remaining automatic steps and the last eight completed or cancelled items in chronological order. Entries include an item's source, reason, result and any decision, reply or skip explanation. The full timeline is available to the administrator.
+The coordinator receives the current instruction and a `context` object containing the goal title, category, constraints, priority, available specialist capabilities, preauthorized capabilities, remaining automatic steps and the last eight completed, blocked or cancelled items in chronological order. Entries include an item's source, reason, result and any decision, reply or skip explanation. The full timeline is available to the administrator.
 
 Specialists get their own instructions, reasons and reference IDs. They do not receive the coordinator's history. Include the relevant finding in a handoff, such as the missing setting in a setup failure. Keep private chat content, unrelated goals and secrets out of instructions and results. Review who runs the receiving adapter before sharing sensitive information. A goal's constraints are part of the coordinator's context and should be repeated in relevant specialist instructions.
 
@@ -76,6 +77,12 @@ An answer becomes the next coordinator instruction. Questions cannot be approved
 
 A report stops the round. A follow-up targets that report's item ID so two clients cannot start competing rounds. Use the workspace or `python3 botarch.py chat GOAL_ID` to continue. The goal stays active until deliberately closed.
 
+## When a specialist cannot finish
+
+A specialist missing information can explicitly end a delegated step as `blocked` over the [completion API](api.md#worker). The attempt ends, releases the slot and commits one new coordinator turn with the blocker in its history. The original item remains visible in Activity. It earns no completed work credit, consumes no further retries and stays out of the Results tab.
+
+For example, a writer missing the target platform can return the reason to the coordinator. The coordinator can ask the owner which platform to cover, then propose a new instruction. The new proposal goes through normal risk and capability checks. Any previously consumed automatic step stays consumed. A previous approval cannot be reused. Neither a progress update nor an ordinary specialist result is a blocker.
+
 ## Recovery and visibility
 
 | Item | Automatic acquisition limit | What happens on expiry |
@@ -100,3 +107,7 @@ An expired lease can result in repeated execution. A database rejection of stale
 The [offline team](../examples/team.toml) runs four identities using a [small deterministic executable](../examples/team_bot.py). The research finding becomes input to the coding step, the proposed fix becomes input to writing, and the draft reaches the coordinator. A follow-up prompts for a new concern. A decline ends this example round. The example handles that specific scenario only.
 
 See the [restart test](../tests/team_demo.py), [coordinator contract test](../tests/coordination_smoke.py), [standby test](../standby_test.go) and [worker recovery tests](../coordination_test.go) for executable examples.
+
+## Design references
+
+[Orca's orchestration guide](https://github.com/stablyai/orca/blob/main/docs/site/content/docs/cli/orchestration.mdx) informed the separation of supervised workers, coordinator handoffs and decisions. [DeepSeek Harness](https://www.deepseek.com/harness/zh/) illustrates how agent capabilities can be composed through configuration. BotArch keeps its scheduling contract in the Go HTTP API and PostgreSQL. Both projects are optional reading.

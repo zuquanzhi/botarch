@@ -120,6 +120,7 @@ mode = "webhook"
 capabilities = ["research"]
 endpoint = "{endpoint}/work"
 key_env = "BOTARCH_ADAPTER_RESEARCH"
+report_blockers = true
 backoff = 0.2
 """, encoding="utf-8")
     keys = {path: secrets.token_urlsafe(24) for path in ["/chat", "/work"]}
@@ -171,12 +172,20 @@ backoff = 0.2
         goal = wait_for_goal(lambda g: g["completed"] == 3)
         assert goal["status"] == "active" and goal["items"][1]["max_attempts"] == 1
         assert goal["work_completed"] == 1 and goal["auto_used"] == 0
+        cli("message", goal_id, goal["items"][-1]["id"], "Check one more sample")
+        exchange("/chat", dict(proposal, risk="routine", instruction="Review the third sample."))
+        exchange("/work", {"botarch_blocker": "There is no third sample."})
+        follow = exchange("/chat", {"action": "report", "message": "Stopped at two samples."})
+        last = follow["context"]["history"][-1]
+        assert last["state"] == "blocked" and last["result"]["message"] == "There is no third sample."
+        goal = wait_for_goal(lambda g: g["completed"] == 5)
+        assert goal["work_completed"] == goal["blocked"] == goal["auto_used"] == 1
     finally:
         team.terminate()
         out, err = team.communicate(timeout=10)
     assert team.returncode == 0 and requests.empty() and replies.empty()
     assert all(secret.encode() not in out + err for secret in (admin, *bot_tokens, *keys.values()))
-    print("PASS supervised chat + webhook, separate adapter keys, risk review and one approved attempt")
+    print("PASS supervised chat + webhook, separate adapter keys, risk review and blocked handoff")
 
 
 bot_tokens = []

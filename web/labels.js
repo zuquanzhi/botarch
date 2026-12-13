@@ -96,6 +96,7 @@ const labels = {
   leased: ["In progress", "执行中", "実行中"],
   expired: ["Lease expired", "租约已过期", "期限切れ"],
   completed: ["Completed", "已完成", "完了"],
+  blocked: ["Blocked", "执行受阻", "作業中断"],
   cancelled: ["Cancelled", "已取消", "キャンセル済み"],
   pending: ["Pending", "待处理", "保留中"],
   approved: ["Approved", "已批准", "承認済み"],

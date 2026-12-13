@@ -44,6 +44,7 @@ bash scripts/demo.sh --workspace
 | --- | --- |
 | Two goals need the same specialist | An idle bot takes the highest-priority eligible work. Processes sharing an identity share one live slot. Other bots can work concurrently. |
 | A specialist finishes | The result and the next coordinator turn commit together. The coordinator can delegate, ask a question or report progress. |
+| A specialist lacks information | It can [report a blocker](docs/coordination.md#when-a-specialist-cannot-finish) and return control to the coordinator. The step earns no completion credit. |
 | A proposal involves a cost, permission, change of direction, external action or irreversible step | Declared risks go to the inbox. Only routine work within your allowlist and remaining step limit can proceed automatically. Review is the default. |
 | A worker stops responding | Another eligible bot can reclaim ordinary work after expiry. A once-approved step needs a human check before retry or skip. Late writes receive `409`. |
 | The coordinator stops responding | An optional backup can take a turn after its lease expires or it waits two minutes. Only select a backup you trust with the same goal context. |

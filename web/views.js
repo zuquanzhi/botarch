@@ -97,6 +97,7 @@ function context(goal, bots, send) {
     el("dt", "", t("lead")), el("dd", "", lead?.name || t("manual")),
     el("dt", "", t("results")), el("dd", "", String(goal.work_completed)));
   const panel = el("div", "panel", el("h3", "", t("details")), facts);
+  if (goal.blocked) facts.append(el("dt", "", t("blocked")), el("dd", "", String(goal.blocked)));
   if (lead) {
     if (backup) facts.append(el("dt", "", t("backup")), el("dd", "", backup.name));
     const quota = goal.auto_limit ? goal.auto_used + " / " + goal.auto_limit : t("reviews");
@@ -123,7 +124,7 @@ function attemptDetails(item, bots, state) {
   if (item.kind === "coordination") details.append(el("p", "pre", item.instruction));
   if (item.reason) details.append(el("p", "muted pre", item.reason));
   for (const a of item.attempts) {
-    const status = a.completed_at ? "completed" : a.id === item.attempts.at(-1).id ? state : "expired";
+    const status = a.completed_at ? item.state : a.id === item.attempts.at(-1).id ? state : "expired";
     details.append(el("div", "attempt",
       el("div", "row", "#" + a.id, el("strong", "", bots.get(a.bot_id)?.name), date(a.claimed_at), pill(status)),
       a.updates.map(update => el("p", "pre", date(update.created_at), "  ", update.message)),
@@ -155,6 +156,8 @@ function timelineItem(item, bots, decision) {
     block.append(el("p", "pre", item.instruction));
     if (state === "completed") {
       block.append(el("pre", "result", typeof result === "string" ? result : JSON.stringify(result, null, 2)));
+    } else if (state === "blocked") {
+      block.append(el("p", "banner pre", result.message));
     } else if (last?.updates.length) {
       block.append(el("p", "result pre", last.updates.at(-1).message));
     }

@@ -72,7 +72,17 @@ class Worker:
                 raise ValueError("expected a JSON result object")
         else:
             result = {"stdout": output}
-        self.post(path + "completion", dict(lease, result=result))
+        completion = dict(lease, result=result)
+        # Only an opted-in structured specialist has this signal. In all
+        # other modes, a result that looks like control data remains data.
+        if (not turn and getattr(self.opts, "report_blockers", False)
+                and "botarch_blocker" in result):
+            message = result["botarch_blocker"]
+            if (not job.get("source_item_id") or len(result) != 1 or not isinstance(message, str)
+                    or not message.strip() or len(message.encode()) > 2048 or "\0" in message):
+                raise ValueError("expected a blocker message for delegated work")
+            completion.update(outcome="blocked", result={"message": message})
+        self.post(path + "completion", completion)
         return True
 
     def manual(self, prompt, expiry, renew):
@@ -199,6 +209,8 @@ def main():
     parser.add_argument("--endpoint", help="Fixed webhook or Chat Completions URL")
     parser.add_argument("--model", help="Model name for chat mode")
     parser.add_argument("--allow-remote", action="store_true", help="Allow forwarding assigned jobs to this HTTPS endpoint")
+    parser.add_argument("--report-blockers", action="store_true",
+                        help="Accept explicit botarch_blocker messages from delegated JSON or webhook specialists")
     parser.add_argument("--timeout", type=float, default=60)
     parser.add_argument("--backoff", type=float, default=2)
     parser.add_argument("--once", action="store_true")
@@ -220,6 +232,8 @@ def main():
         parser.error(str(exc))
     if not (opts.bot > 0 and 0 < opts.timeout <= 3600 and 0 < opts.backoff <= 3600):
         parser.error("invalid bot ID, timeout or backoff")
+    if opts.report_blockers and opts.mode not in ("json", "webhook"):
+        parser.error("--report-blockers requires json or webhook mode")
     if opts.mode in ("webhook", "chat"):
         if opts.executable or not opts.endpoint or (opts.mode == "chat") != bool(opts.model):
             parser.error("provide --endpoint and, for chat only, --model without --executable")

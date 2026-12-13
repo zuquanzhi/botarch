@@ -87,6 +87,8 @@ def safe(value):
 
 def describe_item(item):
     result = item["result"]
+    if item["state"] == "blocked":
+        return f"{item['capability']} [blocked] {result['message']}"
     if item["kind"] == "coordination" and result:
         if result["action"] == "delegate":
             return f"Proposed {result['capability']} ({result['risk']}) — {result['reason']}"
@@ -99,7 +101,7 @@ def show(data, command):
     if command == "goals":
         for g in data:
             print(safe(f"#{g['id']} [{g['status']}] priority={g['priority']} {g['title']}  "
-                       f"done={g['work_completed']} open={g['unfinished']} decisions={g['pending']}"))
+                       f"done={g['work_completed']} open={g['unfinished']} blocked={g.get('blocked', 0)} decisions={g['pending']}"))
     elif command == "bots":
         for bot in data:
             status = "busy" if bot["busy"] else bot["status"]

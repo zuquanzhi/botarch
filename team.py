@@ -45,6 +45,12 @@ def load_team(path, allow_remote=False):
             raise ValueError(f"{name} has an invalid mode")
         allowed = {"name", "capabilities", "mode", "timeout", "backoff"}
         options = ["--mode", mode]
+        if mode in ("json", "webhook"):
+            allowed.add("report_blockers")
+            if type(bot.get("report_blockers", False)) is not bool:
+                raise ValueError(f"report_blockers must be true or false for {name}")
+            if bot.get("report_blockers"):
+                options.append("--report-blockers")
         for setting in ("timeout", "backoff"):
             if setting in bot:
                 if type(bot[setting]) not in (float, int) or not 0 < bot[setting] <= 3600:

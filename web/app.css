@@ -187,7 +187,7 @@ code { font-family: ui-monospace, "Cascadia Code", monospace; background: #edf3f
 .pill { border-radius: 20px; }
 .pill.active, .pill.completed, .pill.approved, .pill.polling { background: #e3f8f0; color: #08684e; }
 .pill.busy, .pill.leased, .pill.report, .pill.delegate { background: #e9f1ff; color: #1d5ab2; }
-.pill.rejected, .pill.expired, .pill.ask { background: #ffeceb; color: #9c3430; }
+.pill.rejected, .pill.expired, .pill.ask, .pill.blocked { background: #ffeceb; color: #9c3430; }
 .notice, .panel, .banner {
   padding: 20px 22px;
   margin-bottom: 20px;

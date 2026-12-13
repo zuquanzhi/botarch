@@ -82,6 +82,19 @@ Pausing stops new claims. A current lease may renew, report progress and finish.
 
 A successful claim returns `id`, `goal_id`, `kind`, `capability`, `instruction`, `reason`, `source_item_id`, `attempt_id`, `lease_token` and `expires_at`. A coordination turn additionally includes [goal-scoped context](coordination.md). Keep the claim envelope private. Pass only the fields required by the executor. Use the exact item ID, authenticated bot's ID and current token for every lease operation.
 
+If a delegated specialist cannot complete its step, it may send this body to the same completion endpoint using its current credentials.
+
+```json
+{
+  "bot_id": 4,
+  "lease_token": "<current lease token>",
+  "outcome": "blocked",
+  "result": {"message": "The sample does not specify a target platform."}
+}
+```
+
+The message must be the sole result field and fit in 2,048 UTF-8 bytes. This outcome is rejected for coordinator turns and manual work. A blocked item ends its attempt, increments the goal's `blocked` count and gives the coordinator a turn. It does not increment `completed` or `work_completed`. Omit `outcome` for a normal completion.
+
 ## Scheduling and recovery
 
 - Claims and renewals take the same bot row lock. A subsequent statement checks live leases across all goals and capabilities. Two processes sharing an identity cannot get two live slots. Pre-upgrade overlapping leases remain valid and block additional claims until cleared.

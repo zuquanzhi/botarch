@@ -95,7 +95,7 @@ func TestBoundedRecovery(t *testing.T) {
 	}
 	first := claim(1)
 	result := json.RawMessage(`{"action":"delegate","reason":"test","risk":"external","instruction":"Synthetic only","capability":"publish"}`)
-	if err := s.complete(ctx, first.ID, Completion{1, first.Token, result}); err != nil {
+	if err := s.complete(ctx, first.ID, Completion{BotID: 1, Token: first.Token, Result: result}); err != nil {
 		t.Fatal(err)
 	}
 	call("POST", "decisions/1", `{"action":"approve"}`, 204)

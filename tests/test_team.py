@@ -29,7 +29,8 @@ endpoint = "http://127.0.0.1:9090/work"
 
     def test_no_inline_secrets_or_surprise_configuration(self):
         for extra in ['key_env = "BOTARCH_ADMIN_TOKEN"', 'token = "plaintext"', 'backoff = 0',
-                      'executable = "/bin/cat"', 'timeout = true', 'key_env = "HOME"', self.config]:
+                      'executable = "/bin/cat"', 'timeout = true', 'key_env = "HOME"',
+                      'report_blockers = "true"', self.config]:
             with self.subTest(extra=extra):
                 with self.assertRaises(ValueError):
                     self.load(self.config + extra)

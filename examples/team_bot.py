@@ -15,6 +15,9 @@ def coordinate(job):
         return delegate("research", "Identify the main problem in the onboarding fixture.",
                         "Prioritize the obstacle that affects new users.")
     last = history[-1]
+    if last["state"] == "blocked":
+        return dict(action="ask", message="A step stopped: " + last["result"]["message"] +
+                    " What should the team check next?")
     if last.get("decision") == "rejected" or last["state"] == "cancelled":
         return dict(action="report", message="Stopped the proposed step. No changes were published.")
     if last.get("decision") == "answered":

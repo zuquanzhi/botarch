@@ -19,6 +19,7 @@ const botsSQL = `SELECT coalesce(jsonb_agg(jsonb_build_object(
 const goalsSQL = `SELECT coalesce(jsonb_agg(to_jsonb(summary) ORDER BY priority DESC,id),'[]'::jsonb)
 FROM (SELECT g.id,g.title,g.kind,g.priority,g.status,g.coordinator_id,g.backup_coordinator_id,g.auto_limit,g.auto_used,
     count(i.id) FILTER(WHERE i.kind='work' AND i.state='completed') AS work_completed,
+    count(i.id) FILTER(WHERE i.state='blocked') AS blocked,
     count(i.id) FILTER(WHERE i.state IN ('queued','leased')) AS unfinished,
     count(d.id) FILTER(WHERE d.status='pending') AS pending,
     max(i.id) AS latest_item_id
