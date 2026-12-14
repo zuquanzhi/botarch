@@ -91,7 +91,7 @@ const briefSQL = `SELECT $2::jsonb || jsonb_build_object('context',jsonb_build_o
     'auto_capabilities',g.auto_capabilities,'auto_remaining',g.auto_limit-g.auto_used,
     'capabilities',coalesce((SELECT jsonb_agg(DISTINCT cap ORDER BY cap)
         FROM bots b CROSS JOIN LATERAL unnest(b.capabilities) cap
-        WHERE b.status='ready' AND cap<>'coordinate' AND (cardinality(g.worker_ids)=0 OR b.id=ANY(g.worker_ids))
+        WHERE b.status='ready' AND cap<>'coordinate' AND (b.id=ANY(g.worker_ids) OR (NOT b.connector AND cardinality(g.worker_ids)=0))
         AND (NOT $3 OR b.credential_hash IS NOT NULL)),'[]'::jsonb),
     'history',coalesce((SELECT jsonb_agg(to_jsonb(entry) ORDER BY entry.id) FROM (
         SELECT i.id,i.source_item_id,i.kind,i.capability,i.instruction,i.reason,i.state,i.result,i.branch_index,
@@ -109,9 +109,15 @@ func (s service) claim(ctx context.Context, botID int64) (json.RawMessage, error
 	if err := s.dispatchDue(ctx, botID); err != nil {
 		return nil, err
 	}
+	return s.acquire(ctx, botID, nil)
+}
+
+// A connector request has an idempotency key and returns a projection of
+// the assignment. Both entry points use the same locked, priced grant.
+func (s service) acquire(ctx context.Context, botID int64, requestHash []byte) (json.RawMessage, error) {
 	var job json.RawMessage
 	err := s.withBotLock(ctx, botID, func(tx *sql.Tx) error {
-		if err := lockPolicy(ctx, tx, botID); err != nil {
+		if err := lockPolicy(ctx, tx, botID, requestHash != nil); err != nil {
 			return err
 		}
 		// A 204 is a successful poll. Commit this throttled observation even
@@ -121,6 +127,13 @@ func (s service) claim(ctx context.Context, botID int64) (json.RawMessage, error
               AND (last_poll_at IS NULL OR last_poll_at<statement_timestamp()-interval '15 seconds')`, botID); err != nil {
 			return err
 		}
+		if requestHash != nil {
+			var err error
+			job, err = connectorAssignment(ctx, tx, botID, requestHash)
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
 		var goalID int64
 		var kind string
 		err := tx.QueryRowContext(ctx, claimSQL, botID, s.lease.Milliseconds()).Scan(&goalID, &kind, &job)
@@ -128,6 +141,16 @@ func (s service) claim(ctx context.Context, botID int64) (json.RawMessage, error
 			return nil
 		}
 		if err != nil {
+			return err
+		}
+		if requestHash != nil {
+			if _, err = tx.ExecContext(ctx, `INSERT INTO connector_claims(attempt_id,bot_id,request_hash,finish_by)
+				SELECT id,bot_id,$3,claimed_at+interval '5 minutes' FROM attempts
+				WHERE id=($1::jsonb->>'attempt_id')::bigint AND bot_id=$2`, string(job), botID, requestHash); err != nil {
+				return err
+			}
+			// Do not attach or acknowledge private mail, memory or files.
+			job, err = connectorAssignment(ctx, tx, botID, requestHash)
 			return err
 		}
 		if kind == "coordination" {

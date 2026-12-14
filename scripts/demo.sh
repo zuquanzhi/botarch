@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The default run verifies both authenticated scenarios. --workspace leaves an
+# The default run verifies three authenticated scenarios. --workspace leaves an
 # authenticated workspace open until Enter. --keep retains its state.
 set -euo pipefail
 set +x
@@ -42,6 +42,8 @@ elif (( $# > 0 )) && [[ $# != 1 || $1 != --restore-check ]]; then
 fi
 
 pg_id='' server_id='' team_id='' tmp='' volume='' state='' port=0
+unset BOTARCH_CONNECTOR_URL
+if [[ -z $custom ]]; then unset BOTARCH_CONNECTOR_ADDR; fi
 umask 077
 stop_api() {
     if [[ -n "$server_id" ]]; then
@@ -105,7 +107,7 @@ if [[ $# -gt 0 || -z "${BOTARCH_TEST_DATABASE_URL:-}" ]]; then
 fi
 
 if [[ $# -eq 0 ]]; then
-    go test -count=1 -v -run '^Test(Authenticated|Coordinated)Demo$' .
+    go test -count=1 -v -run '^Test(AuthenticatedDemo|CoordinatedDemo|AssistantConnectors)$' .
     exit
 fi
 
@@ -128,6 +130,11 @@ start_api() {
         sleep 0.1
     done
     if [[ -z "$url" ]]; then echo "API failed to start. Check the database and local port $port." >&2; exit 1; fi
+    if [[ -n ${BOTARCH_CONNECTOR_ADDR:-} ]]; then
+        BOTARCH_CONNECTOR_URL=$(sed -n 's|^.*BotArch connectors listening on \(http://[^ ]*\)$|\1|p' "$tmp/server.log")
+        [[ -n $BOTARCH_CONNECTOR_URL ]] || { echo "Connector listener did not start." >&2; exit 1; }
+        export BOTARCH_CONNECTOR_URL
+    fi
     if $keep && [[ $port == 0 ]]; then (set -C; printf '%s\n' "${url##*:}" >"$state/port"); fi
     export BOTARCH_URL="$url"
 }
@@ -179,6 +186,10 @@ if ! grep -Fqx 'Team prepared.' "$tmp/team.log" || ! kill -0 "$team_id" 2>/dev/n
 fi
 if [[ -n $custom ]]; then
     printf 'Custom team prepared. %s existing goals. No sample tasks were submitted.\n' "$existing"
+    if [[ -n ${BOTARCH_CONNECTOR_URL:-} ]]; then
+        printf 'Connector API %s/v1/connector/ · private profiles in %q\n' "$BOTARCH_CONNECTOR_URL" "$state/team"
+        printf 'Select external assistants under Allowed specialists when creating a goal.\n'
+    fi
 elif [[ ${2:-} == --personal ]]; then
     BOTARCH_ADMIN_TOKEN="$admin" python3 -B - <<'PY'
 import os

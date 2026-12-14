@@ -49,6 +49,9 @@ var channels string
 //go:embed migrations/013.sql
 var outputReaders string
 
+//go:embed migrations/014.sql
+var connectorAccess string
+
 func migrate(ctx context.Context, db *sql.DB) error {
 	tx, e := db.BeginTx(ctx, nil)
 	if e != nil {
@@ -63,7 +66,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if e != nil {
 		return e
 	}
-	for i, statement := range []string{initial, credentials, capacityIndex, coordination, presence, standby, blockers, safeguards, parallelWork, sharing, reviews, channels, outputReaders} {
+	for i, statement := range []string{initial, credentials, capacityIndex, coordination, presence, standby, blockers, safeguards, parallelWork, sharing, reviews, channels, outputReaders, connectorAccess} {
 		var applied bool
 		e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM botarch_versions WHERE version=$1)", i+1).Scan(&applied)
 		if e != nil {
@@ -82,9 +85,10 @@ func migrate(ctx context.Context, db *sql.DB) error {
 }
 
 type service struct {
-	db    *sql.DB
-	lease time.Duration
-	admin string
+	db           *sql.DB
+	lease        time.Duration
+	admin        string
+	connectorURL string
 }
 type Goal struct {
 	Kind                string         `json:"kind"`
@@ -108,6 +112,7 @@ type Bot struct {
 	Capabilities pq.StringArray `json:"capabilities"`
 	Status       string         `json:"status"`
 	CostUnits    int32          `json:"cost_units,omitempty"`
+	Connector    bool           `json:"connector,omitempty"`
 }
 type Work struct {
 	Capability  string `json:"capability"`

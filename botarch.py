@@ -3,6 +3,7 @@ import argparse
 import ipaddress
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -83,6 +84,32 @@ class Client:
 
     def get(self, path):
         return self.call(path, method="GET")
+
+
+class ConnectorClient:
+    """Only the dedicated listener and a single specialist's profile."""
+    def __init__(self, path):
+        with identity_path(path).open(encoding="utf-8") as f:
+            check_private_file(f.fileno())
+            data = json.load(f)
+        if (not isinstance(data, dict) or set(data) != {"url", "origin", "id", "connector_token"}
+                or type(data["id"]) is not int or data["id"] < 1
+                or not all(isinstance(data[k], str) for k in ("url", "origin", "connector_token"))
+                or not re.fullmatch(r"[\w-]{43}", data["connector_token"], re.ASCII)):
+            raise ValueError("invalid connector profile")
+        self.id = data["id"]
+        self.origin = data["origin"]
+        self.url = data["url"]
+        if local_origin(self.origin) == local_origin(self.url):
+            raise ValueError("connectors require a separate listener")
+        self.client = Client(self.url, data["connector_token"])
+
+    def call(self, action, args):
+        if action == "status" and not args:
+            return self.client.get("connector/status")
+        if action not in ("claim", "complete", "block"):
+            raise ValueError("unknown connector operation")
+        return self.client.call("connector/" + action, args)
 
 
 def safe(value):
@@ -233,14 +260,24 @@ def private_output(path):
 
 
 def register(client, args):
+    connector = getattr(args, "connector", False) or getattr(args, "mode", None) == "connector"
+    if connector and not args.out.name.endswith(".connector.json"):
+        raise ValueError("use a private .connector.json path")
     with private_output(args.out) as output:
         body = dict(name=args.name, capabilities=args.capabilities, status="ready")
+        if connector:
+            body["connector"] = True
         if getattr(args, "cost_units", None) is not None:
             body["cost_units"] = args.cost_units
         bot = client.call("bots", body, 201)
-        if not bot.get("bot_token"):
+        if connector:
+            local_origin(bot["connector_url"])
+            json.dump(dict(url=bot["connector_url"], origin=args.url, id=bot["id"],
+                           connector_token=bot["connector_token"]), output)
+        elif not bot.get("bot_token"):
             raise APIError("registration requires an auth-mode service")
-        json.dump(dict(url=args.url, id=bot["id"], bot_token=bot["bot_token"]), output)
+        else:
+            json.dump(dict(url=args.url, id=bot["id"], bot_token=bot["bot_token"]), output)
     return {"id": bot["id"], "identity": str(args.out)}
 
 
@@ -353,6 +390,7 @@ def parser():
     bot.add_argument("capabilities", nargs="+")
     bot.add_argument("--out", type=Path, required=True)
     bot.add_argument("--cost-units", type=int, help="Fixed estimate charged per acquired lease")
+    bot.add_argument("--connector", action="store_true", help="Register an explicitly assigned pull-only specialist")
     goal = sub.add_parser("goal", help="Create a manual or coordinator-led goal")
     goal.add_argument("title")
     goal.add_argument("--kind", choices=["work", "life"], default="work")

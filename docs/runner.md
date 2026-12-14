@@ -33,7 +33,7 @@ Keep the state directory **and** its Docker volume. The private files contain se
 
 ## Start your own team
 
-The same launcher accepts a trusted team file. It starts a loopback API, a PostgreSQL database and one worker per configured bot. The first start creates **no goals or sample requests**. On later starts, authorized work can resume immediately. Use the following example with Docker and no outside services.
+The same launcher accepts a trusted team file. It starts a loopback API, a PostgreSQL database and one process per local worker. Externally polled assistants use a separate [connector listener](muse-dot.md). The first start creates **no goals or sample requests**. On later starts, authorized work can resume immediately. Use the following example with Docker and no outside services.
 
 ```bash
 python3 team.py validate examples/personal.toml
@@ -92,13 +92,13 @@ BOTARCH_ADMIN_TOKEN="$(cat .botarch/admin)" python3 team.py init examples/team.t
 python3 team.py run examples/team.toml
 ```
 
-`catalog` lists nine supervised modes. `validate` parses the file, checks local executable paths, remote opt-ins and configuration fields, and reports which workers receive files or may send messages. Both support `--json` and work without credentials, service access or process startup. Validation cannot establish endpoint availability, image contents or model behavior.
+`catalog` lists the supervised modes and the connector role. `validate` parses the file, checks local executable paths, remote opt-ins and configuration fields, and reports which workers receive files or may send messages. Both support `--json` and work without credentials, service access or process startup. Validation cannot establish endpoint availability, image contents or model behavior.
 
 Define shared connection settings under `[adapters.NAME]` and reference them as `adapter = "NAME"` on multiple bots. Each bot keeps its own name, capabilities, optional `cost_units` and private identity. Put all other settings in the named table. The [review team](../examples/review.toml) shares an executable across two auditors. No plugin code is imported and no dependency is installed by the configuration loader. Review both the TOML and the referenced programs before using a third-party team file.
 
 `init` creates a private `.botarch/NAME.bot.json` for each worker. Repeating it checks existing identities with `GET /v1/me` and registers missing members. An unexpected origin, ID, name, capability list or explicitly configured cost stops initialization. Use the same `--state PATH` on both commands if storing identities elsewhere. On POSIX, files must be owned by the current user with no group or other permissions.
 
-`run` checks all identities, starts a separate polling process for each bot and restarts a crashed worker after five seconds. It does not need an admin token. Ctrl+C stops the team. Existing leases may expire. Restart the same command to continue.
+`run` checks all identities, starts a separate polling process for each local worker and restarts a crashed worker after five seconds. A `connector` role has a private `NAME.connector.json` profile and polls from outside the team. It needs no local child process. Supervision does not need an admin token. Ctrl+C stops the team. Existing leases may expire. Restart the same command to continue.
 
 For unattended restarts, `team.py run CONFIG --wait-for-ready` lets healthy members run while an unavailable identity waits. The supervisor checks `GET /v1/me` before starting or restarting that worker. Enabling an offline bot allows it to return. Revoked credentials stay invalid. Missing identity files, a wrong origin or mismatched registration still require repair. Retained local workspaces opt into this mode. Normal initialization stays strict.
 
@@ -215,6 +215,7 @@ The local runner pulls work from BotArch. It builds an executor input without th
 | `stdin` | Plain instruction on stdin for a specialist | UTF-8 text saved as `{"stdout":"…"}` |
 | `json` | Structured job on stdin | One JSON object on stdout |
 | `planner` | Local rule coordinator, only `coordinate` | Proposal based on goal, capabilities and current round |
+| `connector` | An explicitly selected specialist polls the [connector API](muse-dot.md) | A text result or a blocker for one receipt |
 | `container` | JSON job to a local Docker image | JSON over stdout with an isolated working directory |
 | `mcp` | One configured stdio server and tool receiving `{"job":...}` | Structured content or one text part |
 | `a2a` | A2A 0.3 JSON-RPC request to a fixed endpoint | Data object or text from a message or completed task |

@@ -22,9 +22,11 @@ func audit(ctx context.Context, tx *sql.Tx, event string, id any, detail any) er
 
 // Free claims need a shared lock against an emergency stop. Paid claims
 // serialize before the next statement reads the committed daily ledger.
-func lockPolicy(ctx context.Context, tx *sql.Tx, botID int64) error {
+func lockPolicy(ctx context.Context, tx *sql.Tx, botID int64, connector bool) error {
 	var price int32
-	if err := tx.QueryRowContext(ctx, "SELECT cost_units FROM bots WHERE id=$1", botID).Scan(&price); err != nil {
+	// Recheck the role under the bot lock even on an idempotent replay.
+	if err := tx.QueryRowContext(ctx, `SELECT cost_units FROM bots WHERE id=$1 AND connector=$2
+		AND (NOT connector OR status='ready')`, botID, connector).Scan(&price); err != nil {
 		return err
 	}
 	q := "SELECT id FROM workspace_policy WHERE id=1 FOR SHARE"

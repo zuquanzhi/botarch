@@ -430,6 +430,33 @@ async function exercise(browser) {
     }
   }
   await page.setViewportSize({ width: 1280, height: 800 });
+  const external = await api("bots", { name: "Muse", capabilities: ["remote.feedback"], status: "ready", connector: true });
+  await refresh();
+  await page.locator("#language").selectOption("zh");
+  await page.locator("#new-goal").click();
+  const modal = page.locator("dialog");
+  await modal.locator("[name=title]").fill("整理项目反馈");
+  await modal.locator("select").filter({ has: page.locator("option", { hasText: "desk-lead" }) })
+    .first().selectOption(String(desk.id));
+  const assistant = modal.getByRole("checkbox", {name: /Muse #.*外部助手/});
+  const grant = modal.getByLabel("remote.feedback", {exact:true});
+  assert.ok(!(await assistant.isChecked()) && !(await grant.isVisible()));
+  await assistant.check();
+  await grant.check();
+  await assistant.uncheck();
+  assert.ok(!(await grant.isChecked()) && !(await grant.isVisible()));
+  await assistant.check();
+  assert.ok(!(await grant.isChecked()));
+  await page.setViewportSize({width:390, height:800});
+  await fit();
+  await submit("创建目标");
+  const chosen = (await api("goals")).find(g => g.title === "整理项目反馈");
+  assert.deepEqual(chosen.worker_ids, [external.id]);
+  assert.equal(chosen.auto_limit, 0);
+  assert.ok(!(await page.content()).includes(external.connector_token));
+  console.log("Verified Chinese connector opt-in, separate automatic permissions and mobile layout.");
+  await page.setViewportSize({width:1280,height:800});
+  await page.locator("#language").selectOption("en");
   await button("Disconnect").click();
   assert.ok(!(await page.content()).includes("Two trusted coordinators"));
   assert.deepEqual(errors, []);

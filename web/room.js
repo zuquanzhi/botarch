@@ -25,7 +25,7 @@ function noteForm(data, kind, send, note) {
   const title = text("title", 160);
   const source = text("source", 512);
   const content = text("content", kind === "artifact" ? 32768 : 4096, true);
-  const readers = checklist("readers", bots.filter(b => !b.revoked_at && b.authenticated)
+  const readers = checklist("readers", bots.filter(b => !b.revoked_at && b.authenticated && !b.connector)
     .map(b => [b.id, b.name + " #" + b.id]), note?.visible_to);
   const share = checklist("shareGoals", goals.filter(g => g.id !== goal.id && g.status !== "closed")
     .map(g => [g.id, g.title]), note?.shared_goals);
@@ -119,7 +119,7 @@ export function room(data, actions) {
   const open = goal.status !== "closed";
   const members = new Set([goal.coordinator_id, goal.backup_coordinator_id, ...goal.worker_ids,
     ...goal.items.flatMap(i => i.attempts.map(a => a.bot_id))]);
-  const targets = bots.filter(b => members.has(b.id) && b.status === "ready" && b.authenticated)
+  const targets = bots.filter(b => members.has(b.id) && b.status === "ready" && b.authenticated && !b.connector)
     .map(b => [b.id, b.name + " #" + b.id]);
   const header = el("div", "heading", el("div", "grow", link("goal/" + goal.id, "← " + t("open")),
     el("h1", "", goal.title)), pill(goal.status));

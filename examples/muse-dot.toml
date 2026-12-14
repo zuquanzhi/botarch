@@ -1,0 +1,17 @@
+# No model endpoints. Each assistant checks its own queue when asked.
+# Select both specialists on the goal before submitting it.
+[[bots]]
+name = "planner"
+mode = "planner"
+capabilities = ["coordinate"]
+backoff = 0.5
+
+[[bots]]
+name = "muse"
+mode = "connector"
+capabilities = ["research"]
+
+[[bots]]
+name = "dot"
+mode = "connector"
+capabilities = ["writing"]

@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from botarch import check_private_file, safe
+from botarch import check_private_file, local_origin, safe
 from team import adapter_token, load_team
 
 
@@ -48,6 +48,10 @@ def prepare(directory, project, config=None, allow_remote=False):
         # Reject malformed teams, missing keys and unapproved destinations
         # before creating any workspace files, registering bots or using Docker.
         members = load_team(config, allow_remote)
+        if any(m.mode == "connector" for m in members.values()):
+            dest = os.environ.get("BOTARCH_CONNECTOR_ADDR", "")
+            if not dest or not local_origin("http://" + dest).port:
+                raise ValueError("Set BOTARCH_CONNECTOR_ADDR to a separate loopback IP and fixed port")
         inherited = {os.environ.get(k) for k in ("BOTARCH_ADMIN_TOKEN", "BOTARCH_BOT_TOKEN")}
         for member in members.values():
             if member.key_env:

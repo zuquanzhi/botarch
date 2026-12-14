@@ -10,6 +10,7 @@
 | `BOTARCH_MODE` | Required. Use `auth` for the workspace. `dev` explicitly trusts every local API client and serves no browser UI. |
 | `BOTARCH_ADMIN_TOKEN` | Required in auth mode. Generate at least 32 random characters and keep them separate from worker tokens. |
 | `BOTARCH_ADDR` | Defaults to `127.0.0.1:8080`. Only loopback IP bindings are accepted. Port zero asks the OS for a free port. |
+| `BOTARCH_CONNECTOR_ADDR` | Optional, auth mode only. A second loopback listener, for example `127.0.0.1:8911`, serves only the [specialist connector](#specialist-connector). Leave unset to disable it. |
 | `BOTARCH_TEST_DATABASE_URL` | Test harness only. Use a separate PostgreSQL URL that permits creating and dropping isolated schemas. |
 
 Startup applies [ordered migrations](../migrations) once under a PostgreSQL advisory lock in a transaction. Use the same database, admin token and address on restart. Upgrade all API processes together before relying on new scheduling guarantees. Existing manual goals and attempts are preserved. A bot registered without a credential cannot authenticate in auth mode.
@@ -35,7 +36,7 @@ Use `http://127.0.0.1:8080/v1` as the default base. In auth mode send `Authoriza
 
 | Method and path under `/v1` | Body or response |
 | --- | --- |
-| `POST /bots` | `name`, nonempty `capabilities` array, `status` of `ready` or `offline` and optional nonnegative `cost_units`. Returns `201` with `id` and, in auth mode, a one-time `bot_token`. |
+| `POST /bots` | `name`, nonempty `capabilities` array, `status` of `ready` or `offline` and optional nonnegative `cost_units`. Returns `201` with `id` and, in auth mode, a one-time `bot_token`. Use `connector:true` for the [restricted alternative](#specialist-connector). |
 | `GET /bots` | Registrations with `authenticated`, `busy`, `last_poll_at` and `recent`. No credential hashes or tokens. |
 | `PATCH /bots/{id}` | Change `cost_units` or `status`. Send `{"revoke":true}` alone to permanently invalidate the credential. Taking a bot offline or revoking it invalidates its current lease. |
 | `POST /goals` | `kind` of `work` or `life`, `title`, optional integer `priority`, `constraints` and coordination settings. A coordinated goal may include `initial_request` of up to 4,096 UTF-8 bytes. It becomes the first persisted instruction, defaulting to the title. Returns `201` with `id`. |
@@ -76,7 +77,7 @@ Send this body to `POST /v1/goals` after registering a `coordinate` bot. Replace
 
 Optionally set `backup_coordinator_id` to a different trusted coordinator. It is eligible for expired coordination leases and queued turns at least two minutes old. Both IDs must identify ready bots with the `coordinate` capability and a credential in auth mode. A coordinated title and constraints each fit in 4,096 UTF-8 bytes. An automatic capability is at most 128 bytes and cannot be `coordinate`. The automatic limit is 0–100, defaulting to zero. The [decision rules](coordination.md) apply to both coordinators.
 
-Additional settings are optional. Choose `success_criteria` up to 2,048 bytes, `target_at` as an RFC 3339 timestamp, `adaptive` as a boolean, and `budget_units` as a lifetime limit. A nonempty `worker_ids` list restricts all specialist claims to those distinct ready identities, up to 128. An empty list permits any eligible specialist. `artifact_readers` must be a subset of explicit `worker_ids`. It grants access to **future** files attached to completions on that goal. It defaults to empty. Changing it leaves earlier file permissions intact.
+Additional settings are optional. Choose `success_criteria` up to 2,048 bytes, `target_at` as an RFC 3339 timestamp, `adaptive` as a boolean, and `budget_units` as a lifetime limit. A nonempty `worker_ids` list restricts all specialist claims to those distinct ready identities, up to 128. An empty list permits eligible ordinary workers and excludes connector identities. `artifact_readers` must be a subset of explicit `worker_ids`. It grants access to **future** files attached to completions on that goal. It defaults to empty. Changing it leaves earlier file permissions intact.
 
 For a manual goal omit all coordinator and automatic settings. Append work with `POST /v1/goals/{id}/items`. Manual follow-ups are created by the caller. Both modes preserve a goal's `active` status after a successful step.
 
@@ -122,6 +123,25 @@ If a delegated specialist cannot complete its step, it may send this body to the
 ```
 
 The message must be the sole result field and fit in 2,048 UTF-8 bytes. This outcome is rejected for coordinator turns and manual work. A blocked item ends its attempt, increments the goal's `blocked` count and gives the coordinator a turn. It does not increment `completed` or `work_completed`. Omit `outcome` for a normal completion.
+
+### Specialist connector
+
+The owner registers a bot with `connector:true` on the main API. This requires the optional listener and forbids `coordinate`. The response includes `id`, `connector_url` and a one-time `connector_token`. The credential works **only on the connector listener**. Owner, ordinary worker and channel credentials cannot use it. The owner must explicitly include this bot in the goal's `worker_ids`. All regular scheduling, slot, review and cost rules apply.
+
+Use `Authorization: Bearer TOKEN` and the separate listener's `/v1` base. Use `Content-Type: application/json` for writes. Send no query string or browser Origin header. See the [OpenAPI file](../examples/connector.openapi.json) and [Muse and Dot guide](muse-dot.md).
+
+| Method and path | Contract |
+| --- | --- |
+| `GET /connector/status` | This identity's ID, name, capabilities, cost units, `busy` and advisory `available`. Read-only. No task content, acquisition, budget charge or change to the last claim poll. |
+| `POST /connector/claim` | `{"request_id":"poll-001"}`. Use 1–96 ASCII letters, digits, dots, colons, underscores or hyphens. Returns `{"state":"empty"}` or an assignment with `state:"assigned"`, `operation_id`, `capability`, `instruction`, `reason`, `receipt`, `can_block` and `finish_by`. |
+| `POST /connector/complete` | `{"receipt":"UUID","text":"Finding or draft"}`. Stores `text` as a result summary, up to 8,192 UTF-8 bytes and within the normal encoded result limit. Returns `{"state":"completed"}`. |
+| `POST /connector/block` | Same fields, with a blocker of up to 2,048 UTF-8 bytes. Requires `can_block:true`. Returns `{"state":"blocked"}` and lets the coordinator handle the obstacle. |
+
+The four successful calls return `200`. An empty poll saves no request ID. Use a fresh ID for each new poll. Retry a lost claim response with the same ID to recover the live assignment without another grant. A spent claim ID, a stale or foreign receipt, or an incompatible outcome returns `409`. An exact retry of a recorded outcome acknowledges it without creating another result or successor. Credentials and receipts must be kept private.
+
+The connector renews the usual 30-second lease while the local service runs, up to **five minutes from acquisition**. Repeating a claim does not extend this window. Restarting can resume only a live attempt. The assistant cannot renew its own lease. Taking it offline, revoking it, closing the goal or stopping the workspace invalidates the assignment. A different eligible bot may take over when the attempt policy allows. Use `operation_id` within a workspace to deduplicate effects at the receiver.
+
+The connector omits mail, memory, files, history and lease tokens. Instructions and reasons can contain goal details and prior findings chosen by the coordinator. Treat them as untrusted text. Connector responses cannot grant approvals or select another recipient.
 
 ### Messages and files
 
@@ -180,10 +200,11 @@ bash scripts/demo.sh --workspace
 bash scripts/demo.sh --workspace .
 ```
 
-The first command runs two authenticated scenarios. By default it creates a disposable PostgreSQL 16 container on a random loopback port. With `BOTARCH_TEST_DATABASE_URL` set, it uses isolated schemas in that test database and requires no Docker. Each scenario uses new credentials and an independent schema. The test restarts the HTTP service in a second process and compares API responses against a temporary assertion fixture. The service reads only PostgreSQL.
+The first command runs three authenticated scenarios. By default it creates a disposable PostgreSQL 16 container on a random loopback port. With `BOTARCH_TEST_DATABASE_URL` set, it uses isolated schemas in that test database and requires no Docker. Each scenario uses new credentials and an independent schema. The restart scenarios compare API responses against a temporary assertion fixture. The service reads only PostgreSQL.
 
 - [TestAuthenticatedDemo](../demo.py) starts the lower-priority goal first, checks deterministic priority, parallel capacity, expiry, stale-token rejection, distinct bot identities and manual follow-ups. It expects two active goals, four results and five attempts after restart.
 - [TestCoordinatedDemo](../tests/team_demo.py) drives real JSON worker processes through the authenticated API, restarts while a writing proposal is pending, then approves it and verifies the result chain and report.
+- [TestAssistantConnectors](../tests/connector_smoke.py) runs a local planner, simulated Muse REST polling and simulated Dot MCP calls. It verifies isolation, a writing approval, the handoff, a blocker, duplicate requests and revocation.
 
 Both interactive commands start a new Docker database and use the normal lease duration. The second command runs a synthetic setup scenario. The third inspects a project directory, uses five local rule workers, and verifies the resulting Markdown file with a separate identity. Export any desired result before pressing Enter or Ctrl+C. No provider credentials are needed.
 

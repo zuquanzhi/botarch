@@ -48,9 +48,10 @@ Already running bots? [Start your own team](docs/runner.md#start-your-own-team) 
 | --- | --- |
 | Follow up on a goal or schedule its next review | [Coordination](docs/coordination.md) |
 | Connect a bot and set permissions and limits | [Worker guide](docs/runner.md) |
+| Let Muse or a ChatGPT dot pick up an assigned step | [Connector setup and simulated handoff](docs/muse-dot.md#english) |
 | Check selected goals through Telegram or Feishu | [Private message relays](docs/channels.md) |
 | Claim work and send progress from my own code | [HTTP API](docs/api.md) |
-| Reproduce contention, takeover and restart recovery | [Two authenticated scenarios](docs/api.md#verification) |
+| Reproduce contention, takeover and restart recovery | [Three authenticated scenarios](docs/api.md#verification) |
 
 The control plane listens on loopback. Cost units are configured estimates. Providers determine actual charges. Retried work can repeat external effects, so enforce idempotency at the executor. Hermes has only passed [simulated CLI checks](docs/hermes-smoke.md).
 

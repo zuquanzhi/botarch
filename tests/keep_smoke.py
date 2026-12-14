@@ -4,6 +4,7 @@ import os
 import re
 import secrets
 import selectors
+import socket
 import subprocess
 import sys
 import tempfile
@@ -38,7 +39,9 @@ def workspace(state, mode=".", *options, **keys):
         url = re.search(rb"Open (http://127\.0\.0\.1:[0-9]+)/", output).group(1).decode()
         token = (state / "admin").read_text().strip()
         assert token.encode() not in output and (state / "password").read_bytes().strip() not in output
-        assert all(key.encode() not in output for key in keys.values())
+        assert all(value.encode() not in output for key, value in keys.items() if key.startswith("BOTARCH_ADAPTER_"))
+        for profile in (state / "team").glob("*.connector.json"):
+            assert json.loads(profile.read_text())["connector_token"].encode() not in output
         if mode == "--team":
             assert b"No sample tasks were submitted." in output
         elif mode == "." and b"Reopened" not in output:
@@ -200,9 +203,46 @@ def custom_team(state, server):
     print("PASS custom team, empty start, webhook evidence, retained approval, rotated chat key and no duplicate work")
 
 
+def assistant_team():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        addr = f"127.0.0.1:{sock.getsockname()[1]}"
+    with isolated_state() as state:
+        def launch():
+            return workspace(state, "--team", "examples/muse-dot.toml", BOTARCH_CONNECTOR_ADDR=addr)
+
+        def invoke(action, **args):
+            proc = subprocess.run([sys.executable, "-B", "botarch_mcp.py", "--connector",
+                                   state / "team/muse.connector.json", "--call", action],
+                                  capture_output=True, input=json.dumps(args).encode(), check=True, timeout=10)
+            return json.loads(proc.stdout)
+
+        with launch() as (client, origin):
+            profile = (state / "team/muse.connector.json").read_bytes()
+            assert json.loads(profile)["url"] == "http://" + addr
+            assert not client.get("goals")
+            reader = invoke("status")
+            assert not reader["available"] and not reader["busy"]
+            gid = client.call("goals", dict(title="Sample", kind="work", worker_ids=[reader["id"]]), 201)["id"]
+            path = f"goals/{gid}"
+            client.call(path + "/items", dict(capability="research", instruction="Inspect the sample."), 201)
+            job = invoke("claim", request_id="stable")
+            assert job["state"] == "assigned"
+        with launch() as (client, url):
+            assert origin == url and (state / "team/muse.connector.json").read_bytes() == profile
+            assert invoke("claim", request_id="stable") == job
+            for _ in range(2):
+                assert invoke("complete", receipt=job["receipt"], text="Verified")["state"] == "completed"
+            item, = client.get(path)["items"]
+            assert item["result"]["summary"] == "Verified" and len(item["attempts"]) == 1
+            assert len(client.get("bots")) == 3
+    print("PASS assistant workspace, scoped connector, live receipt across binary restarts and one recorded result")
+
+
 if __name__ == "__main__":
     project_review()
     personal_team()
+    assistant_team()
     with isolated_state() as state, HTTPServer(("127.0.0.1", 0), Specialist) as server:
         server.calls = []
         thread = threading.Thread(target=server.serve_forever, daemon=True)

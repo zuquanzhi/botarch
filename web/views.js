@@ -56,7 +56,7 @@ export function notice(entry, bots, actions) {
     instruction ? instructionView(capability, instruction) : null);
   if (kind === "approval") {
     const matching = cap => bots.filter(bot => bot.status === "ready" && bot.authenticated &&
-      (!entry.worker_ids?.length || entry.worker_ids.includes(bot.id)) && bot.capabilities.includes(cap))
+      (entry.worker_ids?.length ? entry.worker_ids.includes(bot.id) : !bot.connector) && bot.capabilities.includes(cap))
       .map(bot => bot.name + " #" + bot.id).join(", ") || t("none");
     card.append(el("p", "muted pre", proposal.reason), el("div", "review", reviewReason(entry)),
       el("p", "muted small", t(proposal.tasks ? "batchHint" : "approvalScope")));
@@ -98,7 +98,7 @@ function botRow(bot, detailed = false) {
     "offline" : bot.recent ? "polling" : "quiet";
   return el("div", "row bot", avatar(bot),
     el("div", "grow", el("strong", "", bot.name),
-      el("div", "small muted", bot.capabilities.join(" · ")),
+      el("div", "small muted", bot.connector ? t("connector") + " · " : "", bot.capabilities.join(" · ")),
       detailed && bot.last_poll_at ? el("div", "small muted", t("lastPoll") + " · ", date(bot.last_poll_at)) : null),
     pill(status));
 }

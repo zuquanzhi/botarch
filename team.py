@@ -20,6 +20,7 @@ from runner import HTTP_MODES, SPECIALIST_MODES, identity, valid_image
 RUNNER = Path(__file__).resolve().with_name("runner.py")
 MODES = {
     "planner": "Local rules for a coordinator. No model or executable needed.",
+    "connector": "Externally polled specialist. Requires explicit selection on each goal.",
     "stdin": "Trusted local executable. Plain instruction in, text out.",
     "json": "Trusted local executable. Structured job in, JSON object out.",
     "container": "Local Docker image. JSON over stdin and stdout, no network.",
@@ -115,6 +116,9 @@ def load_team(path, allow_remote=False):
             if "key_env" in bot and (not isinstance(bot["key_env"], str)
                                      or not re.fullmatch("BOTARCH_ADAPTER_[A-Z0-9_]+", bot["key_env"])):
                 raise ValueError(f"{name} requires a dedicated BOTARCH_ADAPTER_* key variable")
+        elif mode == "connector":
+            if "coordinate" in caps or set(bot) & {"timeout", "backoff"}:
+                raise ValueError("connector supports specialists only and uses server-managed timeouts")
         elif mode == "container":
             allowed.add("image")
             if not valid_image(bot.get("image")):
@@ -153,6 +157,8 @@ def describe(team, as_json=False):
         return
     for row in rows:
         flags = ["remote HTTPS" if row["remote"] else "local"]
+        if row["mode"] == "connector":
+            flags = ["external poll", "explicit goal membership required"]
         if row["requires_key"]:
             flags.append("adapter key required")
         if row["read_artifacts"]:
@@ -165,9 +171,9 @@ def describe(team, as_json=False):
     print("Configuration checked offline. No credentials, services or executors were used.")
 
 
-def authorized(member, token, wait):
+def authorized(member, token, wait, connector=None):
     try:
-        me = botarch.Client(member.url, token).get("me")
+        me = connector.call("status", {}) if connector else botarch.Client(member.url, token).get("me")
     except botarch.APIError as exc:
         if wait and exc.status == 401:
             return False
@@ -197,18 +203,28 @@ def prepare(team, state, url, initialize, wait_for_ready=False):
         raise ValueError("init requires BOTARCH_ADMIN_TOKEN")
     for member in team.values():
         member.waiting = False
-        member.out = state / (member.name + ".bot.json")
+        incoming = member.mode == "connector"
+        member.out = state / (member.name + (".connector.json" if incoming else ".bot.json"))
+        if (state / (member.name + (".bot.json" if incoming else ".connector.json"))).exists():
+            raise ValueError(f"{member.name} belongs to a different worker mode. Use a new name.")
         member.url = url
         if not member.out.exists():
             if not initialize:
                 raise ValueError(f"missing identity for {member.name}. Run team.py init first")
             continue
-        bot_id, origin, token = identity(member.out)
+        connector = botarch.ConnectorClient(member.out) if incoming else None
+        if connector:
+            bot_id, origin, token = connector.id, connector.origin, connector.client.token
+            expected = os.environ.get("BOTARCH_CONNECTOR_URL")
+            if expected and expected != connector.url:
+                raise ValueError(f"{member.name} belongs to a different connector listener")
+        else:
+            bot_id, origin, token = identity(member.out)
         workspace_tokens.add(token)
         if origin != url:
             raise ValueError(f"{member.name} belongs to a different API origin")
         member.id = bot_id
-        member.waiting = not authorized(member, token, wait_for_ready and not initialize)
+        member.waiting = not authorized(member, token, wait_for_ready and not initialize, connector)
         if member.waiting:
             print(f"{member.name} is unavailable. Waiting for an authorized identity.", file=sys.stderr)
     for member in team.values():
@@ -228,6 +244,10 @@ def supervise(team, wait_for_ready=False):
         while True:
             now = time.monotonic()
             for name, member in team.items():
+                if member.mode == "connector":
+                    # The assistant decides when to poll. Never acquire a
+                    # lease or start a substitute process on its behalf.
+                    continue
                 child = children.get(name)
                 if child is not None:
                     if child.poll() is None:

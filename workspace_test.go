@@ -57,7 +57,7 @@ func TestWorkspaceBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	admin := hex.EncodeToString(secret[:])
-	server := httptest.NewServer(service{db: db, admin: admin, lease: 3 * time.Second}.routes())
+	server := httptest.NewServer(withTestConnector(t, service{db: db, admin: admin, lease: 3 * time.Second}).routes())
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()

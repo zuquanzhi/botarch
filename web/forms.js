@@ -72,20 +72,27 @@ export function newGoal(bots, send) {
   const due = Object.assign(el("input"), { type: "datetime-local" });
   const specialists = ready.filter(bot => bot.capabilities.some(c => c !== "coordinate"));
   const workers = specialists.map(bot => Object.assign(el("input"), { type: "checkbox", value: bot.id }));
-  const readers = artifactReaders(specialists);
+  const external = specialists.some(bot => bot.connector);
+  const readers = artifactReaders(specialists.filter(bot => !bot.connector));
   const updateReaders = () => {
-    readers.node.hidden = !workers.some(box => box.checked);
-    workers.forEach((box, i) => {
-      readers.boxes[i].disabled = !box.checked;
-      if (!box.checked) readers.boxes[i].checked = false;
+    const allowed = new Set(workers.filter(box => box.checked).map(box => box.value));
+    readers.boxes.forEach(box => {
+      box.disabled = !allowed.has(box.value);
+      if (box.disabled) box.checked = false;
     });
+    readers.node.hidden = !readers.boxes.some(box => !box.disabled);
   };
-  workers.forEach(box => { box.onchange = updateReaders; });
   updateReaders();
+  const roster = el("div", "checks", workers.map((box,i) => {
+    const bot = specialists[i];
+    return el("label", "check", box, bot.name + " #" + box.value,
+      bot.connector ? " · " + t("connector") + " · " + bot.capabilities.join(", ") : null);
+  }));
+  const access = external ? el("fieldset", "", el("legend", "", t("allowedWorkers")),
+    el("p", "muted", t("connectorScope")), roster) : null;
   const advanced = el("details", "settings", el("summary", "", t("settings")), field("criteria", criteria),
     field("goalLimit", budget), field("target", due), el("label", "check", adaptive, t("adaptive")),
-    el("p", "muted", t("scope")), el("div", "checks", workers.map((box,i) =>
-      el("label", "check", box, specialists[i].name + " #" + box.value))), readers.node);
+    external ? null : [el("p", "muted", t("scope")), roster], readers.node);
   const kind = choice(["work", "life"].map(key => [key, t(key)]));
   const priority = number(0);
   const constraints = text("constraints", 4096, true);
@@ -116,9 +123,17 @@ export function newGoal(bots, send) {
   const policy = el("fieldset", "", el("legend", "", t("auto")), el("p", "muted", t("autoHelp")),
     el("div", "checks", boxes.map(box => el("label", "check", box, box.value))), field("autoLimit", limit));
   policy.onchange = () => {
-    policy.hidden = policy.disabled = !lead.value || !caps.length;
+    const restricted = workers.some(box => box.checked);
+    const available = new Set(specialists.filter((bot, i) => restricted ? workers[i].checked : !bot.connector)
+      .flatMap(bot => bot.capabilities));
+    for (const box of boxes) {
+      box.parentElement.hidden = box.disabled = !available.has(box.value);
+      if (box.disabled) box.checked = false;
+    }
+    policy.hidden = policy.disabled = !lead.value || !boxes.some(box => !box.disabled);
     limit.disabled = !selected().length;
   };
+  workers.forEach(box => { box.onchange = () => { updateReaders(); policy.onchange(); }; });
   lead.onchange = () => {
     example.hidden = !examples.length || !leads.some(b => b.name === "desk-lead" && String(b.id) === lead.value);
     first.hidden = !lead.value;
@@ -131,7 +146,7 @@ export function newGoal(bots, send) {
   modal("newGoal", "create", [
     example, field("title", title),
     el("div", "pair", field("kind", kind), field("priority", priority)),
-    field("constraints", constraints), field("lead", lead), first, standby, policy, advanced,
+    field("constraints", constraints), field("lead", lead), first, standby, access, policy, advanced,
   ], () => {
     const goal = { title: title.value.trim(), kind: kind.value, priority: priority.valueAsNumber,
       constraints: constraints.value.trim(), success_criteria: criteria.value.trim(), budget_units: budget.valueAsNumber,
@@ -150,7 +165,7 @@ export function newGoal(bots, send) {
 }
 
 export function editPriority(goal, bots, send) {
-  const readers = artifactReaders(bots.filter(b => goal.worker_ids.includes(b.id) && !b.revoked_at), goal.artifact_readers);
+  const readers = artifactReaders(bots.filter(b => goal.worker_ids.includes(b.id) && !b.revoked_at && !b.connector), goal.artifact_readers);
   const priority = number(goal.priority);
   const budget = number(goal.budget_units, 0, 1e12);
   const adaptive = Object.assign(el("input"), { type: "checkbox", checked: goal.adaptive });
@@ -161,7 +176,7 @@ export function editPriority(goal, bots, send) {
   }
   const initial = due.value;
   modal("settings", "save", [field("priority", priority), field("goalLimit", budget), field("target", due),
-    el("label", "check", adaptive, t("adaptive")), goal.worker_ids.length ? readers.node : null], () => {
+    el("label", "check", adaptive, t("adaptive")), readers.boxes.length ? readers.node : null], () => {
     const update = { priority: priority.valueAsNumber, budget_units: budget.valueAsNumber, adaptive: adaptive.checked };
     if (due.value !== initial) update.target_at = due.value ? new Date(due.value).toISOString() : "";
     const chosen = readers.values();
@@ -174,7 +189,7 @@ export function editPriority(goal, bots, send) {
 
 export function editAutomation(goal, bots, send) {
   const eligible = bots.filter(b => b.authenticated && b.status === "ready" &&
-    (!goal.worker_ids.length || goal.worker_ids.includes(b.id)));
+    (goal.worker_ids.length ? goal.worker_ids.includes(b.id) : !b.connector));
   const caps = [...new Set([...goal.auto_capabilities, ...eligible.flatMap(b => b.capabilities)])]
     .filter(cap => cap !== "coordinate").sort();
   const fields = caps.map(cap => Object.assign(el("input"), {

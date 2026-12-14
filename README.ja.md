@@ -48,6 +48,7 @@ Linux、macOS、WSL で Bash、Go 1.22 以上、Python 3.11 以上、Docker を�
 | --- | --- |
 | 目標に依頼を追加する、次の確認を予約する | [連携の仕組み](docs/coordination.md) |
 | ボットを接続し、権限や予算を設定する | [ワーカー設定](docs/runner.md) |
+| Muse と ChatGPT の Dot に担当作業を渡す | [接続手順と模擬テスト](docs/muse-dot.md#日本語) |
 | Telegram や飛書で指定した目標の進捗を確認する | [個人チャットとの連携](docs/channels.md) |
 | 自分のプログラムで作業を取得して進捗を返す | [HTTP API](docs/api.md) |
 | 同時取得、引き継ぎ、再起動からの復旧を検証する | [認証付きデモ](docs/api.md#verification) |

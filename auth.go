@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -47,7 +48,7 @@ func (s service) authorize(m *http.ServeMux) http.Handler {
 			return
 		}
 		var id int64
-		e := s.db.QueryRowContext(r.Context(), "SELECT id FROM bots WHERE credential_hash=$1 AND status='ready'", digest[:]).Scan(&id)
+		e := s.db.QueryRowContext(r.Context(), "SELECT id FROM bots WHERE credential_hash=$1 AND status='ready' AND NOT connector", digest[:]).Scan(&id)
 		if errors.Is(e, sql.ErrNoRows) {
 			w.WriteHeader(401)
 			return
@@ -100,6 +101,16 @@ func issueCredential() (string, []byte, error) {
 }
 
 func (s service) register(w http.ResponseWriter, r *http.Request, b Bot) {
+	if b.Connector {
+		if s.admin == "" || s.connectorURL == "" {
+			respond(w, 409, map[string]string{"error": "enable the authenticated connector listener first"})
+			return
+		}
+		if slices.Contains(b.Capabilities, "coordinate") {
+			bad(w)
+			return
+		}
+	}
 	var token string
 	var digest any
 	if s.admin != "" {
@@ -110,12 +121,15 @@ func (s service) register(w http.ResponseWriter, r *http.Request, b Bot) {
 		}
 	}
 	var id int64
-	e := s.db.QueryRowContext(r.Context(), "INSERT INTO bots(name,capabilities,status,credential_hash,cost_units) VALUES($1,$2,$3,$4,$5) RETURNING id", b.Name, b.Capabilities, b.Status, digest, b.CostUnits).Scan(&id)
+	e := s.db.QueryRowContext(r.Context(), "INSERT INTO bots(name,capabilities,status,credential_hash,cost_units,connector) VALUES($1,$2,$3,$4,$5,$6) RETURNING id", b.Name, b.Capabilities, b.Status, digest, b.CostUnits, b.Connector).Scan(&id)
 	if failure(w, e) {
 		return
 	}
 	result := map[string]any{"id": id}
-	if token != "" {
+	if b.Connector {
+		result["connector_token"] = token
+		result["connector_url"] = s.connectorURL
+	} else if token != "" {
 		result["bot_token"] = token
 	}
 	respond(w, 201, result)
@@ -138,7 +152,7 @@ func (s service) renew(w http.ResponseWriter, r *http.Request) {
 	}
 	var until time.Time
 	e := s.withBotLock(r.Context(), c.BotID, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(r.Context(), renewSQL, id, c.BotID, c.Token, s.lease.Milliseconds()).Scan(&until)
+		return tx.QueryRowContext(r.Context(), renewSQL, id, c.BotID, c.Token, s.lease.Milliseconds(), nil).Scan(&until)
 	})
 	if errors.Is(e, sql.ErrNoRows) {
 		w.WriteHeader(409)
@@ -155,7 +169,7 @@ func (s service) renew(w http.ResponseWriter, r *http.Request) {
 const renewSQL = `WITH current AS MATERIALIZED (
  SELECT id,expires_at FROM items WHERE id=$1 AND bot_id=$2 AND token::text=$3 AND state='leased' FOR UPDATE
 ), renewed AS (
- UPDATE items i SET expires_at=clock_timestamp()+$4::bigint*interval '1 millisecond'
+ UPDATE items i SET expires_at=least(clock_timestamp()+$4::bigint*interval '1 millisecond',$5::timestamptz)
  FROM current c WHERE i.id=c.id AND c.expires_at>clock_timestamp()
  RETURNING i.id,c.expires_at AS previous,i.expires_at
 ) UPDATE attempts a SET expires_at=r.expires_at FROM renewed r

@@ -31,9 +31,12 @@ func main() {
 	if addr == "" {
 		addr = "127.0.0.1:8080"
 	}
-	host, _, e := net.SplitHostPort(addr)
-	if e != nil || !net.ParseIP(host).IsLoopback() {
+	if !loopbackAddr(addr) {
 		log.Fatal("BOTARCH_ADDR requires a loopback IP")
+	}
+	connectorAddr := os.Getenv("BOTARCH_CONNECTOR_ADDR")
+	if connectorAddr != "" && (admin == "" || !loopbackAddr(connectorAddr)) {
+		log.Fatal("BOTARCH_CONNECTOR_ADDR requires auth mode and a loopback IP")
 	}
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
@@ -48,15 +51,31 @@ func main() {
 		log.Fatal(e)
 	}
 	s := service{db: db, lease: 30 * time.Second, admin: admin}
-	server := http.Server{Addr: addr, Handler: s.routes(), ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second}
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		log.Fatal(err)
 	}
+	if connectorAddr != "" {
+		connector, err := net.Listen("tcp", connectorAddr)
+		if err != nil {
+			log.Fatal(err)
+		}
+		s.connectorURL = "http://" + connector.Addr().String()
+		relay := http.Server{Handler: s.connectorRoutes(), ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
+		go func() { log.Fatal(relay.Serve(connector)) }()
+		go s.runConnectorRenewals(context.Background())
+		log.Printf("BotArch connectors listening on %s", s.connectorURL)
+	}
+	server := http.Server{Addr: addr, Handler: s.routes(), ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second}
 	// Port zero lets a disposable workspace bind atomically without racing
 	// another local process for a supposedly free port.
 	log.Printf("BotArch listening on http://%s", listener.Addr())
 	log.Fatal(server.Serve(listener))
+}
+
+func loopbackAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	return err == nil && net.ParseIP(host).IsLoopback()
 }
 func decode(r *http.Request, w http.ResponseWriter, v any) bool {
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536))

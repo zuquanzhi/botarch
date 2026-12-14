@@ -48,9 +48,10 @@ bash scripts/demo.sh --workspace .
 | --- | --- |
 | 给现有目标追加请求，安排下一次复查 | [目标与协作](docs/coordination.md) |
 | 接入本地或远程 Bot，配置权限和额度 | [执行器指南](docs/runner.md) |
+| 让 Muse 和 ChatGPT 的 Dot 领取指定目标的工作 | [连接步骤与模拟接力](docs/muse-dot.md) |
 | 从 Telegram 或飞书查看指定目标的进度 | [私聊转发接入](docs/channels.md) |
 | 用自己的程序领取工作、回报进度 | [HTTP API](docs/api.md) |
-| 验证并发、接管和重启恢复 | [运行两组鉴权演示](docs/api.md#verification) |
+| 验证并发、接管和重启恢复 | [运行三组鉴权演示](docs/api.md#verification) |
 
 控制面仅监听回环地址。执行额度按配置记账，实际费用由提供商结算。外部动作可能因重试而重复，需要执行端保证幂等。Hermes 目前只通过了[模拟 CLI 验收](docs/hermes-smoke.md)。
 
