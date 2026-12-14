@@ -151,3 +151,49 @@ func TestConnectorLease(t *testing.T) {
 		t.Fatalf("attempts=%d finished=%d error=%v", attempts, finished, err)
 	}
 }
+
+func TestConnectorPolicy(t *testing.T) {
+	for _, addr := range []string{"0.0.0.0:8911", "[::]:8911", ":8911", "localhost:8911", "192.0.2.1:8911"} {
+		if loopbackAddr(addr) {
+			t.Fatalf("unexpected listener address %s", addr)
+		}
+	}
+	db, api := claimFixture(t)
+	body := `{"name":"Muse","capabilities":["research"],"cost_units":4,"connector":true,"status":"ready"}`
+	connectorRequest(t, api, "fixture", "/v1/bots", body, 409)
+	s := service{db: db, admin: "fixture", lease: 30 * time.Second, connectorURL: "http://127.0.0.1:8911"}
+	api, relay := s.routes(), s.connectorRoutes()
+	res := connectorRequest(t, api, s.admin, "/v1/bots", body, 201)
+	key := res["connector_token"].(string)
+	claim := func(request string) map[string]any {
+		return connectorRequest(t, relay, key, "/v1/connector/claim", fmt.Sprintf(`{"request_id":"%s"}`, request), 200)
+	}
+	run := func(q string) {
+		t.Helper()
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(`UPDATE goals SET worker_ids=ARRAY[3]::bigint[],budget_units=4`)
+	if claim("daily-hold")["state"] != "empty" {
+		t.Fatal("connector bypassed daily limit")
+	}
+	run(`UPDATE workspace_policy SET daily_limit_units=4,review_capabilities=ARRAY['research']`)
+	if claim("approval-hold")["state"] != "empty" {
+		t.Fatal("connector bypassed mandatory approval")
+	}
+	connectorRequest(t, api, s.admin, "/v1/items/2/authorize", `{"action":"approve"}`, 204)
+	assigned := claim("authorized")
+	if assigned["instruction"] != "high" || claim("authorized")["receipt"] != assigned["receipt"] {
+		t.Fatal("expected one approved claim and an identical retry")
+	}
+	connectorRequest(t, relay, key, "/v1/connector/complete", fmt.Sprintf(`{"receipt":"%s","text":"Checked."}`, assigned["receipt"]), 200)
+	run(`UPDATE workspace_policy SET review_capabilities='{}'`)
+	if claim("second")["state"] != "empty" {
+		t.Fatal("spent daily allowance was reused")
+	}
+	var spent int
+	if err := db.QueryRow("SELECT today_units FROM current_policy").Scan(&spent); err != nil || spent != 4 {
+		t.Fatalf("charged %d units, expected exactly four: %v", spent, err)
+	}
+}

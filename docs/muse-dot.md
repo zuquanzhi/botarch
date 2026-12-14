@@ -58,6 +58,23 @@ Meta 支持[在对话中创建自定义连接器](https://www.meta.com/help/supe
 
 连接确认后，再发送下方的单次指令。如需周期检查，先用[定时任务](https://www.meta.com/help/superintelligence/1484325780075655/)做只读查询，核对结果和平台权限后再决定是否允许写入。
 
+### 可选的 Nginx 网关
+
+如果同一台机器上已有 Nginx 和可用的 HTTPS 域名，可以在 `http` 块内使用以下示例。域名、证书和 include 的路径需要替换为你实际管理的值。请使用独立的站点，避免其他转发规则接收连接器凭据。采用其他网关时也应保持同样的路径限制。
+
+```nginx
+limit_req_zone $binary_remote_addr zone=botarch_connectors:1m rate=2r/s;
+server {
+    listen 443 ssl;
+    server_name assistants.example.org;
+    ssl_certificate     /etc/nginx/tls/fullchain.pem;
+    ssl_certificate_key /etc/nginx/tls/privkey.pem;
+    include /path/to/botarch/examples/connector.nginx.conf;
+}
+```
+
+先用 `nginx -t` 检查配置。[转发片段](../examples/connector.nginx.conf)只允许连接器路径，默认上游为 `127.0.0.1:8911`。网关和连接器要共享主机网络。若 Nginx 在另一个容器，容器自己的回环地址无法到达主机服务。路由生效后，未带凭据的 `GET /v1/connector/status` 应返回 `401`，`GET /v1/goals` 和 `/` 应返回 `404`。切勿使用管理令牌测试公网地址。参考 [Nginx 反向代理](https://nginx.org/en/docs/http/ngx_http_proxy_module.html)和[限流说明](https://nginx.org/en/docs/http/ngx_http_limit_req_module.html)。
+
 ## 接入 ChatGPT 的 Dot
 
 **本机任务**　如果允许 Dot 访问这台电脑，可按 [OpenAI 的步骤](https://help.openai.com/en/articles/20001530-getting-started-with-your-dot)在桌面应用打开 Dot 的个人资料，在 Computers 下为这台电脑选择 Allow access。电脑需在线且应用保持打开。本机访问范围可能大于 BotArch 的连接器权限。建议使用隔离的系统用户，只给它访问执行脚本和 Dot 专用配置的权限。不要给它管理员目录。配置文件的 `url` 必须能从运行脚本的环境访问。

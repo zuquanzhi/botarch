@@ -73,6 +73,13 @@ class ConnectorTests(unittest.TestCase):
         self.assertEqual(spec["security"], [{"connector": []}])
         tools = {tool["name"]: tool for tool in botarch_mcp.connector_catalog()}
         self.assertEqual(set(spec["paths"]), {path for _, path in routes})
+        gateway = (ROOT / "examples/connector.nginx.conf").read_text(encoding="utf-8")
+        paths = re.findall(r"location ~ (\S+) \{", gateway)
+        self.assertEqual(len(paths), 1)
+        self.assertTrue(all(re.fullmatch(paths[0], path) for _, path in routes))
+        for private in ("/", "/v1/me", "/v1/goals", "/v1/connector/status/other"):
+            self.assertIsNone(re.fullmatch(paths[0], private))
+        self.assertEqual(re.findall(r"proxy_pass (\S+);", gateway), ["http://127.0.0.1:8911"])
         for method, path in routes:
             operation = spec["paths"][path][method.lower()]
             name = "botarch_" + path.rsplit("/", 1)[-1]

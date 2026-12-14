@@ -162,13 +162,14 @@ func (s service) runConnectorRenewals(ctx context.Context) {
 	ticker := time.NewTicker(s.lease / 3)
 	defer ticker.Stop()
 	for {
+		// On a quick restart a live lease may have less than one tick left.
+		if err := s.renewConnectors(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("connector renewal failed: %T", err)
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := s.renewConnectors(ctx); err != nil && ctx.Err() == nil {
-				log.Printf("connector renewal failed: %T", err)
-			}
 		}
 	}
 }
@@ -196,15 +197,15 @@ func (s service) renewConnectors(ctx context.Context) error {
 	if err = rows.Err(); err != nil {
 		return err
 	}
-	var failure error
+	var lastErr error
 	for _, l := range active {
 		err = s.withBotLock(ctx, l.bot, func(tx *sql.Tx) error {
 			var until time.Time
 			return tx.QueryRowContext(ctx, renewSQL, l.item, l.bot, l.token, s.lease.Milliseconds(), l.until).Scan(&until)
 		})
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			failure = err
+			lastErr = err
 		}
 	}
-	return failure
+	return lastErr
 }

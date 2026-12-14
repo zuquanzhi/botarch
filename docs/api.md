@@ -230,7 +230,7 @@ export BOTARCH_CHROME="$(command -v google-chrome)"
 go test -run '^TestWorkspaceBrowser$' -count=1 -v .
 ```
 
-The [CI workflow](../.github/workflows/ci.yml) also runs the browser scenario, PostgreSQL tests with `-race`, static checks, Python tests, all demo modes, three retained review launches, two personal workspace launches and the restoration exercise. It builds a static Linux worker from scratch and checks a real Docker container, including timeout cleanup. The local project inspectors and verifier use deterministic rules. Provider, messaging and Hermes responses are simulated.
+The [CI workflow](../.github/workflows/ci.yml) also runs the browser scenario, PostgreSQL tests with `-race`, static checks, Python tests, all demo modes, retained review, personal and custom workspaces and the restoration exercise. The connector test reopens the running assignment with its original receipt and repeats completion. CI builds a static Linux worker from scratch and checks a real Docker container, including timeout cleanup. The local project inspectors and verifier use deterministic rules. Provider, messaging and Hermes responses are simulated.
 
 ### Development-only fixture
 

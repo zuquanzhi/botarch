@@ -41,8 +41,10 @@ def connector_catalog():
                    {"receipt": receipt, "text": {"type": "string", "minLength": 1, "maxLength": 2048}}),
     ]
     for tool in tools:
-        tool["annotations"] = dict(readOnlyHint=tool["name"] == "botarch_status",
-                                   destructiveHint=False, openWorldHint=False)
+        read_only = tool["name"] == "botarch_status"
+        # Submitting a result can start other owner-authorized work.
+        tool["annotations"] = dict(readOnlyHint=read_only, openWorldHint=not read_only,
+                                   destructiveHint=tool["name"] in ("botarch_complete", "botarch_block"))
     return tools
 
 
